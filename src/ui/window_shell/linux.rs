@@ -1,10 +1,10 @@
 use gpui::{
-    App, Bounds, BoxShadow, Div, Pixels, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowDecorations, WindowOptions, div, point, prelude::*, px, size,
-    transparent_black,
+    App, Bounds, Div, Hsla, Pixels, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowOptions, div, point, prelude::*, px, size, svg,
 };
 
 use super::{APP_ID, SETTINGS_APP_ID};
+use crate::ui::shared::icons;
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
 
@@ -12,7 +12,7 @@ const FALLBACK_WINDOW_WIDTH: f32 = 1280.0;
 const MIN_WINDOW_WIDTH: f32 = 320.0;
 
 pub(super) fn bottom_dock_bounds(display_bounds: Bounds<Pixels>) -> Bounds<Pixels> {
-    let height = px(layout::WINDOW_HEIGHT);
+    let height = px(layout::PANEL_HEIGHT);
     Bounds::new(
         point(display_bounds.origin.x, display_bounds.bottom() - height),
         size(display_bounds.size.width, height),
@@ -25,7 +25,7 @@ pub(super) fn window_options(cx: &App) -> WindowOptions {
     } else {
         Bounds::centered(
             None,
-            size(px(FALLBACK_WINDOW_WIDTH), px(layout::WINDOW_HEIGHT)),
+            size(px(FALLBACK_WINDOW_WIDTH), px(layout::PANEL_HEIGHT)),
             cx,
         )
     };
@@ -34,9 +34,9 @@ pub(super) fn window_options(cx: &App) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
         window_decorations: Some(WindowDecorations::Client),
-        window_background: WindowBackgroundAppearance::Transparent,
+        window_background: WindowBackgroundAppearance::Opaque,
         is_resizable: true,
-        window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(layout::WINDOW_HEIGHT))),
+        window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(layout::PANEL_HEIGHT))),
         app_id: Some(APP_ID.into()),
         ..Default::default()
     }
@@ -62,19 +62,40 @@ pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// Ubuntu 26.04+ GNOME Wayland floating transparent panel with rounded corners and shadow margin.
+/// Ubuntu 26.04+ GNOME Wayland bottom-docked opaque panel flush against screen edges.
 pub(super) fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
-    let framed = panel
-        .rounded(px(layout::PANEL_RADIUS))
-        .border_1()
-        .border_color(theme.panel_border)
-        .shadow(vec![
-            BoxShadow::new(px(0.0), px(4.0), theme.shadow_soft.into()).blur_radius(px(12.0)),
-        ]);
+    panel.border_t_1().border_color(theme.panel_border)
+}
+
+/// Ubuntu 26.04+ GNOME Wayland lacks server-side decorations, so add an in-window close button.
+pub(super) fn frame_settings(content: Div, theme: ThemeTokens) -> Div {
+    let hover_bg: Hsla = theme.border.into();
+    let active_bg: Hsla = theme.text_muted.into();
+    let close_button = div()
+        .id("settings-close-btn")
+        .absolute()
+        .top(px(12.0))
+        .right(px(12.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(30.0))
+        .h(px(30.0))
+        .rounded_md()
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
+        .active(move |style| style.bg(active_bg.opacity(0.22)))
+        .on_click(|_, window, _| window.remove_window())
+        .child(
+            svg()
+                .data(icons::CLOSE)
+                .size(px(16.0))
+                .text_color(theme.text_muted),
+        );
 
     div()
+        .relative()
         .size_full()
-        .p(px(layout::WINDOW_MARGIN))
-        .bg(transparent_black())
-        .child(framed)
+        .child(content)
+        .child(close_button)
 }

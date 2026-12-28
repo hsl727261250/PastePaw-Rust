@@ -4,7 +4,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const APP_ID = 'pastepaw-rs';
-// Matches `src/ui/layout.rs`: PANEL_HEIGHT (266) + WINDOW_MARGIN * 2 (16).
+// Matches `src/ui/shared/layout.rs`: PANEL_HEIGHT (282).
 const WINDOW_HEIGHT = 282;
 
 function isPastePawWindow(metaWindow) {

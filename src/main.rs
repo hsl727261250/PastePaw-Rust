@@ -35,7 +35,9 @@ fn main() {
                             if !closed_existing {
                                 let task = cx.update(|cx| {
                                     let options = window_shell::window_options(cx);
-                                    cx.open_window(options, |_, cx| cx.new(|_| MainView::new()))
+                                    cx.open_window(options, |window, cx| {
+                                        cx.new(|cx| MainView::new(window, cx))
+                                    })
                                 });
                                 match task.await {
                                     Ok(handle) => {

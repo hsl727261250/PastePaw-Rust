@@ -52,3 +52,8 @@ pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
 pub(super) fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
     div().size_full().bg(theme.background).child(panel)
 }
+
+/// Windows 11 26H2+ already renders a native titlebar with a close button.
+pub(super) fn frame_settings(content: Div, _theme: ThemeTokens) -> Div {
+    content
+}

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{Context, ScrollEvent, ScrollHandle, Window, div, point, prelude::*, px};
+use gpui::{Context, ScrollEvent, ScrollHandle, Subscription, Window, div, point, prelude::*, px};
 
 use crate::ui::ai::AiPanel;
 use crate::ui::history::clip_list::ClipList;
@@ -41,19 +41,20 @@ pub struct MainView {
     pub overlay: ActiveOverlay,
     pub theme: ThemeTokens,
     scroll_handle: ScrollHandle,
-}
-
-impl Default for MainView {
-    fn default() -> Self {
-        Self::new()
-    }
+    _activation_subscription: Subscription,
 }
 
 impl MainView {
-    pub fn new() -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let clips = demo::demo_clips();
         let folders = demo::demo_folders(clips.len());
         let selected_clip_id = clips.first().map(|clip| clip.summary.id.clone());
+        let activation_subscription =
+            cx.observe_window_activation(window, |_this, window, _cx| {
+                if !window.is_window_active() {
+                    window.remove_window();
+                }
+            });
 
         Self {
             clips,
@@ -65,6 +66,7 @@ impl MainView {
             overlay: ActiveOverlay::None,
             theme: ThemeTokens::default(),
             scroll_handle: ScrollHandle::new(),
+            _activation_subscription: activation_subscription,
         }
     }
 

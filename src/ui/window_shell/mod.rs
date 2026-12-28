@@ -71,6 +71,22 @@ pub fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
     compile_error!("pastepaw-rs only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
 }
 
+/// Wrap the platform-agnostic Settings view with target-specific window chrome.
+pub fn frame_settings(content: Div, theme: ThemeTokens) -> Div {
+    #[cfg(target_os = "linux")]
+    {
+        linux::frame_settings(content, theme)
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        windows::frame_settings(content, theme)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    compile_error!("pastepaw-rs only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Bounds, point, px, size};

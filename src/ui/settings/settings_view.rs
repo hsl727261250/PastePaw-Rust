@@ -4,6 +4,7 @@ use gpui::{Context, Image, ImageFormat, ObjectFit, Window, div, img, prelude::*,
 
 use crate::ui::shared::icons;
 use crate::ui::shared::theme::ThemeTokens;
+use crate::ui::window_shell;
 
 /// Minimal standalone placeholder window for application settings.
 pub struct SettingsView {
@@ -33,7 +34,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let content = div()
             .flex()
             .flex_col()
             .size_full()
@@ -60,6 +61,8 @@ impl Render for SettingsView {
                     .text_sm()
                     .text_color(self.theme.text_muted)
                     .child("Settings will be available here in a future update."),
-            )
+            );
+
+        window_shell::frame_settings(content, self.theme)
     }
 }

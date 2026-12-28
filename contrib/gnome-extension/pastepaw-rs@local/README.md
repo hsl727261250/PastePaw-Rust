@@ -3,7 +3,7 @@
 Minimal positioning helper for `pastepaw-rs` on Ubuntu 26.04+ / GNOME Shell 50 Wayland (where `zwlr_layer_shell_v1` is not available).
 
 It matches windows with `app_id` / `wm_class` equal to `pastepaw-rs` and:
-- sizes the window to the active monitor's work area width and `282px` height (`266px` visible panel + `8px` transparent margin on all sides),
+- sizes the window to the active monitor's work area width and `282px` height (matching `layout::PANEL_HEIGHT`, flush against the bottom edges),
 - aligns it to the bottom edge of the work area (automatically avoiding Ubuntu Dock whether placed on the left, right, or bottom),
 - keeps it above normal windows via `make_above()`.
 

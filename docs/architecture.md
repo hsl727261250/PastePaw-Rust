@@ -59,8 +59,8 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
         │   ├── layout.rs            # Panel, card, and settings window metrics
         │   └── icons.rs             # Inline SVGs and embedded PNG bytes from `assets/icons/`
         └── window_shell/            # Cross-platform GPUI window-shell seam
-            ├── mod.rs               # APP_ID, SETTINGS_APP_ID, window_options, settings_window_options, frame_panel
-            ├── linux.rs             # Bottom-dock transparent history panel & centered opaque settings window
+            ├── mod.rs               # APP_ID, SETTINGS_APP_ID, window_options, settings_window_options, frame_panel, frame_settings
+            ├── linux.rs             # Bottom-dock opaque history panel & centered opaque settings window with close button
             └── windows.rs           # Native framed history panel & centered opaque settings window
 ```
 
@@ -70,8 +70,8 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 
 | Target | History Panel (`APP_ID = "pastepaw-rs"`) | Settings Window (`SETTINGS_APP_ID = "pastepaw-rs-settings"`) |
 | --- | --- | --- |
-| Ubuntu 26.04+ GNOME Wayland (`linux.rs`) | Client decorations, transparent background, bottom-docked bounds (`layout::WINDOW_HEIGHT = 282px`, matching `pastepaw-rs@local`), `8px` margin, `16px` rounded border/shadow. | Native titlebar, opaque background, centered `520×360` non-resizable window; distinct `app_id` prevents `pastepaw-rs@local` from docking it to the bottom edge. |
-| Windows 11 26H2+ (`windows.rs`) | Native titlebar, opaque background, centered `1100×266`, panel rendered flush inside the OS frame. | Native titlebar, opaque background, centered `520×360` non-resizable window. |
+| Ubuntu 26.04+ GNOME Wayland (`linux.rs`) | Client decorations, opaque background, bottom-docked bounds (`layout::PANEL_HEIGHT = 282px`, matching `pastepaw-rs@local`), flush with screen edges and a `1px` top border. Auto-closes on window deactivation. | Client decorations (no server-side titlebar on GNOME Wayland), opaque background, centered `520×360` non-resizable window with an in-window top-right close button; distinct `app_id` prevents `pastepaw-rs@local` from docking it to the bottom edge. |
+| Windows 11 26H2+ (`windows.rs`) | Native titlebar, opaque background, centered `1100×282`, panel rendered flush inside the OS frame. Auto-closes on window deactivation. | Native titlebar, opaque background, centered `520×360` non-resizable window. |
 
 `window_shell/{linux,windows}.rs` remain unconditionally compiled because they depend only on portable GPUI types.
 
