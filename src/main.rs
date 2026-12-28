@@ -24,13 +24,15 @@ fn main() {
                 while let Ok(event) = tray_events.recv().await {
                     match event {
                         TrayEvent::ToggleHistory => {
-                            let closed_existing = history_window
-                                .take()
-                                .is_some_and(|handle| {
-                                    handle
-                                        .update(cx, |_, window, _| window.remove_window())
-                                        .is_ok()
-                                });
+                            let closed_existing = history_window.take().is_some_and(|handle| {
+                                handle.update(cx, |_, _, _| {}).is_ok()
+                                    && {
+                                        window_shell::restore_focus();
+                                        handle
+                                            .update(cx, |_, window, _| window.remove_window())
+                                            .is_ok()
+                                    }
+                            });
 
                             if !closed_existing {
                                 let task = cx.update(|cx| {

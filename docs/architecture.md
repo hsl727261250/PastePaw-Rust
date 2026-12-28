@@ -59,8 +59,9 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
         │   ├── layout.rs            # Panel, card, and settings window metrics
         │   └── icons.rs             # Inline SVGs and embedded PNG bytes from `assets/icons/`
         └── window_shell/            # Cross-platform GPUI window-shell seam
-            ├── mod.rs               # APP_ID, SETTINGS_APP_ID, window_options, settings_window_options, frame_panel, frame_settings
+            ├── mod.rs               # APP_ID, SETTINGS_APP_ID, window_options, restore_focus, settings_window_options, frame_panel, frame_settings
             ├── linux.rs             # Bottom-dock opaque history panel & centered opaque settings window with close button
+            ├── linux_shell.rs       # `#[cfg(target_os = "linux")]` blocking `zbus` client for `org.pastepaw.ShellHelper`
             └── windows.rs           # Native framed history panel & centered opaque settings window
 ```
 
@@ -70,10 +71,10 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 
 | Target | History Panel (`APP_ID = "pastepaw-rs"`) | Settings Window (`SETTINGS_APP_ID = "pastepaw-rs-settings"`) |
 | --- | --- | --- |
-| Ubuntu 26.04+ GNOME Wayland (`linux.rs`) | Client decorations, opaque background, bottom-docked bounds (`layout::PANEL_HEIGHT = 282px`, matching `pastepaw-rs@local`), flush with screen edges and a `1px` top border. Auto-closes on window deactivation. | Client decorations (no server-side titlebar on GNOME Wayland), opaque background, centered `520×360` non-resizable window with an in-window top-right close button; distinct `app_id` prevents `pastepaw-rs@local` from docking it to the bottom edge. |
+| Ubuntu 26.04+ GNOME Wayland (`linux.rs` + `linux_shell.rs`) | Client decorations, opaque background, bottom-docked bounds (`layout::PANEL_HEIGHT = 282px`, flush with screen edges and a `1px` top border). Auto-closes via `remove_window()` on deactivation so Dock, Overview, and Alt+Tab stay clean with zero Shell prototype patches. Calls `org.pastepaw.ShellHelper` (`pastepaw-rs@local`) over session D-Bus (`PrepareOpen(pid)` for exact logical work area + PID-based pre-lock before `BEFORE_REDRAW` placement, and `RestoreFocus()` when toggled off from the tray); falls back cleanly when the extension is unavailable. | Client decorations (no server-side titlebar on GNOME Wayland), opaque background, centered `520×360` non-resizable window with an in-window top-right close button; distinct `app_id` prevents `pastepaw-rs@local` from docking it to the bottom edge. |
 | Windows 11 26H2+ (`windows.rs`) | Native titlebar, opaque background, centered `1100×282`, panel rendered flush inside the OS frame. Auto-closes on window deactivation. | Native titlebar, opaque background, centered `520×360` non-resizable window. |
 
-`window_shell/{linux,windows}.rs` remain unconditionally compiled because they depend only on portable GPUI types.
+`window_shell/{linux,windows}.rs` remain unconditionally compiled because they depend only on portable GPUI types; Linux-only `zbus` calls live in `window_shell/linux_shell.rs`.
 
 ### `src/ui/tray/`
 

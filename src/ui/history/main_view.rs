@@ -41,6 +41,7 @@ pub struct MainView {
     pub overlay: ActiveOverlay,
     pub theme: ThemeTokens,
     scroll_handle: ScrollHandle,
+    was_active: bool,
     _activation_subscription: Subscription,
 }
 
@@ -49,9 +50,14 @@ impl MainView {
         let clips = demo::demo_clips();
         let folders = demo::demo_folders(clips.len());
         let selected_clip_id = clips.first().map(|clip| clip.summary.id.clone());
+        let was_active = window.is_window_active();
         let activation_subscription =
-            cx.observe_window_activation(window, |_this, window, _cx| {
-                if !window.is_window_active() {
+            cx.observe_window_activation(window, |this, window, _cx| {
+                let is_active = window.is_window_active();
+                if is_active {
+                    this.was_active = true;
+                } else if this.was_active {
+                    this.was_active = false;
                     window.remove_window();
                 }
             });
@@ -66,6 +72,7 @@ impl MainView {
             overlay: ActiveOverlay::None,
             theme: ThemeTokens::default(),
             scroll_handle: ScrollHandle::new(),
+            was_active,
             _activation_subscription: activation_subscription,
         }
     }

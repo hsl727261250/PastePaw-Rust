@@ -1,11 +1,14 @@
 # PastePaw Bottom Dock (GNOME Shell 50 Extension)
 
-Minimal positioning helper for `pastepaw-rs` on Ubuntu 26.04+ / GNOME Shell 50 Wayland (where `zwlr_layer_shell_v1` is not available).
+Compositor helper for `pastepaw-rs` on Ubuntu 26.04+ / GNOME Shell 50 Wayland (where `zwlr_layer_shell_v1` is not available).
 
-It matches windows with `app_id` / `wm_class` equal to `pastepaw-rs` and:
-- sizes the window to the active monitor's work area width and `282px` height (matching `layout::PANEL_HEIGHT`, flush against the bottom edges),
-- aligns it to the bottom edge of the work area (automatically avoiding Ubuntu Dock whether placed on the left, right, or bottom),
-- keeps it above normal windows via `make_above()`.
+It matches windows with `app_id` / `wm_class` equal to `pastepaw-rs` (leaving `pastepaw-rs-settings` untouched) and uses zero GNOME Shell prototype patches:
+- exposes `org.pastepaw.ShellHelper` at `/org/pastepaw/ShellHelper` on the session bus for pre-registering upcoming panel opens by PID, reading the active monitor's logical work area, and restoring focus when closed from the tray,
+- locks the new panel window invisible (`actor.opacity = 0`) and calls `Main.wm.skipNextEffect()` as soon as it is created (even before `wm-class` arrives, via the pre-registered PID),
+- repositions and sizes the window in `Meta.LaterType.BEFORE_REDRAW` after verifying a non-zero buffer rect (`282px` tall, matching `layout::PANEL_HEIGHT`, flush along the active monitor's bottom work area edge above Ubuntu Dock),
+- reveals the window (`opacity = 255`) once both `get_frame_rect()` and `get_buffer_rect()` match the target geometry (with a `200ms` safety timeout).
+
+Because the history panel is closed via `window.remove_window()` on blur/toggle, Ubuntu Dock, Overview, and Alt+Tab remove it natively with no persistent icon.
 
 ## Installation
 
@@ -16,11 +19,19 @@ ln -sfn /home/hsl/project/pastepaw-rs/contrib/gnome-extension/pastepaw-rs@local 
   ~/.local/share/gnome-shell/extensions/pastepaw-rs@local
 ```
 
-On Wayland, GNOME Shell discovers newly added extensions after logging out and logging back in once. Then enable it with:
+On Wayland, GNOME Shell discovers newly added or updated extensions after logging out and logging back in once. Then enable it with:
 
 ```bash
 gnome-extensions enable pastepaw-rs@local
 ```
+
+## D-Bus Interface
+
+Service / interface: `org.pastepaw.ShellHelper`  
+Object path: `/org/pastepaw/ShellHelper`
+
+- `PrepareOpen(u pid) -> (i, i, i, i)`: saves the currently focused non-PastePaw window, arms PID-based pre-interception for `2s`, and returns `(x, y, width, height)` for the active monitor's work area.
+- `RestoreFocus()`: returns focus to the previously saved window if focus is currently unset or still on the history panel.
 
 ## Notes
 

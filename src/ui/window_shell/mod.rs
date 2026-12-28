@@ -7,9 +7,12 @@
 //!
 //! Both `linux` and `windows` submodules stay unconditionally compiled while they
 //! only depend on portable GPUI types, preventing silent bit-rot across hosts.
+//! Linux-only D-Bus IPC for the GNOME Shell helper lives in `linux_shell.rs`.
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_shell;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod windows;
 
@@ -27,13 +30,28 @@ pub const SETTINGS_APP_ID: &str = "pastepaw-rs-settings";
 pub fn window_options(cx: &App) -> WindowOptions {
     #[cfg(target_os = "linux")]
     {
-        linux::window_options(cx)
+        let work_area = linux_shell::prepare_open();
+        linux::window_options(work_area, cx)
     }
 
     #[cfg(target_os = "windows")]
     {
         windows::window_options(cx)
     }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    compile_error!("pastepaw-rs only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+}
+
+/// Ask the platform shell to restore focus to the window that was active before the panel opened.
+pub fn restore_focus() {
+    #[cfg(target_os = "linux")]
+    {
+        linux_shell::restore_focus();
+    }
+
+    #[cfg(target_os = "windows")]
+    {}
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     compile_error!("pastepaw-rs only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");

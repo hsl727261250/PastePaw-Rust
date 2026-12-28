@@ -19,8 +19,10 @@ pub(super) fn bottom_dock_bounds(display_bounds: Bounds<Pixels>) -> Bounds<Pixel
     )
 }
 
-pub(super) fn window_options(cx: &App) -> WindowOptions {
-    let bounds = if let Some(display) = cx.primary_display() {
+pub(super) fn window_options(work_area: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
+    let bounds = if let Some(area) = work_area {
+        bottom_dock_bounds(area)
+    } else if let Some(display) = cx.primary_display() {
         bottom_dock_bounds(display.bounds())
     } else {
         Bounds::centered(
