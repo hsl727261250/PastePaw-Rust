@@ -1,6 +1,6 @@
 use gpui::{AnyElement, ScrollHandle, div, prelude::*, px};
 
-use crate::ui::history::clip_card::{ClipCard, ClipHoverCallback};
+use crate::ui::history::clip_card::{ClipCard, ClipContextMenuCallback, ClipHoverCallback};
 use crate::ui::history::demo::{ClipId, DisplayClip};
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
@@ -11,6 +11,7 @@ pub struct ClipList<'a> {
     pub selected_clip_id: Option<&'a ClipId>,
     pub hovered_clip_id: Option<&'a ClipId>,
     pub on_hover: ClipHoverCallback,
+    pub on_context_menu: ClipContextMenuCallback,
     pub is_loading: bool,
     pub scroll_handle: &'a ScrollHandle,
     pub theme: ThemeTokens,
@@ -76,6 +77,7 @@ impl<'a> ClipList<'a> {
                     is_selected,
                     is_hovered,
                     on_hover: self.on_hover.clone(),
+                    on_context_menu: self.on_context_menu.clone(),
                     theme: self.theme,
                 }
                 .render_element(),

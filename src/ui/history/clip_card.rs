@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnimationExt, AnyElement, App, BoxShadow, FontWeight, Hsla, ObjectFit, SpringAnimation,
-    SpringConfig, div, img, linear_color_stop, linear_gradient, prelude::*, px, rgba, svg,
+    AnimationExt, AnyElement, App, BoxShadow, FontWeight, Hsla, MouseButton, ObjectFit, Pixels,
+    Point, SpringAnimation, SpringConfig, Window, div, img, linear_color_stop, linear_gradient,
+    prelude::*, px, rgba, svg,
 };
 
 use crate::ui::history::demo::{ClipId, ClipKind, DisplayClip};
@@ -13,6 +14,8 @@ use crate::ui::shared::theme::{self, ThemeTokens};
 const CARD_HOVER_SPRING: SpringConfig = SpringConfig::new(400.0, 30.0, 1.0);
 
 pub type ClipHoverCallback = Arc<dyn Fn(ClipId, bool, &mut App) + 'static>;
+pub type ClipContextMenuCallback =
+    Arc<dyn Fn(ClipId, ClipKind, Point<Pixels>, &mut Window, &mut App) + 'static>;
 
 /// PastePaw-style light clip card with exact inner corner radii and spring hover animation.
 pub struct ClipCard<'a> {
@@ -21,6 +24,7 @@ pub struct ClipCard<'a> {
     pub is_selected: bool,
     pub is_hovered: bool,
     pub on_hover: ClipHoverCallback,
+    pub on_context_menu: ClipContextMenuCallback,
     pub theme: ThemeTokens,
 }
 
@@ -249,7 +253,10 @@ impl<'a> ClipCard<'a> {
             );
 
         let clip_id = self.clip.summary.id.clone();
+        let context_clip_id = clip_id.clone();
+        let clip_kind = self.clip.summary.kind;
         let on_hover = self.on_hover;
+        let on_context_menu = self.on_context_menu;
 
         // Keep the hover hitbox stationary so lifting the inner card never flickers at the bottom edge.
         div()
@@ -260,6 +267,10 @@ impl<'a> ClipCard<'a> {
             .cursor_pointer()
             .on_hover(move |hovered, _window, cx| {
                 on_hover(clip_id.clone(), *hovered, cx);
+            })
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                on_context_menu(context_clip_id.clone(), clip_kind, event.position, window, cx);
             })
             .child(card_visual)
             .into_any_element()
