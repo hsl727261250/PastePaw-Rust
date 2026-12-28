@@ -1,0 +1,14 @@
+# Rust build output
+/target
+
+# Windows debug / OS files
+*.pdb
+Thumbs.db
+desktop.ini
+*.lnk
+
+# Linux / editor temp files
+*~
+*.swp
+*.swo
+.directory
