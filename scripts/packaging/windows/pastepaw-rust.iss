@@ -50,3 +50,58 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename:
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure RestoreWinVRegistry();
+var
+  DisabledHotkeys: String;
+  Filtered: String;
+  I: Integer;
+  Ch: Char;
+begin
+  if RegQueryStringValue(
+    HKCU,
+    'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced',
+    'DisabledHotkeys',
+    DisabledHotkeys
+  ) then
+  begin
+    Filtered := '';
+    for I := 1 to Length(DisabledHotkeys) do
+    begin
+      Ch := DisabledHotkeys[I];
+      if (Ch <> 'V') and (Ch <> 'v') then
+        Filtered := Filtered + Ch;
+    end;
+
+    if Filtered <> DisabledHotkeys then
+    begin
+      if Filtered = '' then
+        RegDeleteValue(
+          HKCU,
+          'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced',
+          'DisabledHotkeys'
+        )
+      else
+        RegWriteStringValue(
+          HKCU,
+          'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced',
+          'DisabledHotkeys',
+          Filtered
+        );
+    end;
+  end;
+
+  RegWriteDWordValue(
+    HKCU,
+    'Software\Microsoft\Clipboard',
+    'EnableClipboardHistory',
+    1
+  );
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    RestoreWinVRegistry();
+end;

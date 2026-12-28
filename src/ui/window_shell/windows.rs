@@ -1,30 +1,51 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Div, Image, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowOptions, div, prelude::*, px, size,
+    App, Bounds, DisplayId, Div, Image, Pixels, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
 
 use super::{APP_ID, SETTINGS_APP_ID, SETTINGS_TITLE};
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
 
-const DEFAULT_WINDOW_WIDTH: f32 = 1100.0;
+const FALLBACK_WINDOW_WIDTH: f32 = 1280.0;
 
-pub(super) fn window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(
-        None,
-        size(px(DEFAULT_WINDOW_WIDTH), px(layout::PANEL_HEIGHT)),
-        cx,
-    );
+pub(super) fn bottom_dock_bounds(work_area: Bounds<Pixels>) -> Bounds<Pixels> {
+    let height = px(layout::PANEL_HEIGHT);
+    Bounds::new(
+        point(work_area.origin.x, work_area.bottom() - height),
+        size(work_area.size.width, height),
+    )
+}
+
+pub(super) fn window_options(display_id: Option<DisplayId>, cx: &App) -> WindowOptions {
+    let display = display_id
+        .and_then(|id| cx.displays().into_iter().find(|d| d.id() == id))
+        .or_else(|| cx.primary_display());
+    let (bounds, target_display_id) = if let Some(display) = display {
+        (
+            bottom_dock_bounds(display.visible_bounds()),
+            Some(display.id()),
+        )
+    } else {
+        (
+            Bounds::centered(
+                None,
+                size(px(FALLBACK_WINDOW_WIDTH), px(layout::PANEL_HEIGHT)),
+                cx,
+            ),
+            None,
+        )
+    };
 
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some(APP_ID.into()),
-            ..Default::default()
-        }),
+        titlebar: None,
+        display_id: target_display_id,
         window_background: WindowBackgroundAppearance::Opaque,
+        kind: WindowKind::PopUp,
+        is_resizable: false,
         app_id: Some(APP_ID.into()),
         ..Default::default()
     }
@@ -50,9 +71,14 @@ pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// Windows 11 26H2+ panel rendered flush inside the native OS window frame.
+/// Windows 11 26H2+ borderless bottom-docked panel flush against the current screen work area.
 pub(super) fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
-    div().size_full().bg(theme.background).child(panel)
+    div()
+        .size_full()
+        .bg(theme.background)
+        .border_t_1()
+        .border_color(theme.panel_border)
+        .child(panel)
 }
 
 /// Windows 11 26H2+ already renders a native titlebar with the executable's icon and close button.

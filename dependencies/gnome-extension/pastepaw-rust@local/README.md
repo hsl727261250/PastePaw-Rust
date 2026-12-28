@@ -32,6 +32,9 @@ Object path: `/org/pastepaw/ShellHelper`
 
 - `PrepareOpen(u pid) -> (i, i, i, i)`: saves the currently focused non-PastePaw window, arms PID-based pre-interception for `2s`, and returns `(x, y, width, height)` for the active monitor's work area.
 - `RestoreFocus()`: returns focus to the previously saved window if focus is currently unset or still on the history panel.
+- `AcquireHotkey()`: temporarily removes `<Super>v` from `org.gnome.shell.keybindings` `toggle-message-tray` (preserving `<Super>m`), grabs `<Super>v` in `Shell.ActionMode.NORMAL` with `IGNORE_AUTOREPEAT`, and watches the caller's D-Bus unique name so exit/crash automatically restores the binding.
+- `ReleaseHotkey()`: explicitly ungrabs `<Super>v` and restores `toggle-message-tray`.
+- `HotkeyActivated()` (signal): emitted whenever the grabbed `<Super>v` accelerator fires.
 
 ## Notes
 

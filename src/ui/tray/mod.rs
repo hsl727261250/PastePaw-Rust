@@ -18,19 +18,22 @@ pub const APP_TOOLTIP: &str = "PastePaw";
 pub const VERSION_LABEL: &str = concat!("PastePaw v", env!("CARGO_PKG_VERSION"));
 pub const MENU_LABEL_HISTORY: &str = "History Panel";
 pub const MENU_LABEL_SETTINGS: &str = "Settings";
+pub const MENU_LABEL_REPAIR_HOTKEY: &str = "Repair Hotkey";
 pub const MENU_LABEL_QUIT: &str = "Quit";
 
 pub const MENU_ID_VERSION: i32 = 1;
 pub const MENU_ID_HISTORY: i32 = 2;
 pub const MENU_ID_SETTINGS: i32 = 3;
-pub const MENU_ID_SEPARATOR: i32 = 4;
-pub const MENU_ID_QUIT: i32 = 5;
+pub const MENU_ID_REPAIR_HOTKEY: i32 = 4;
+pub const MENU_ID_SEPARATOR: i32 = 5;
+pub const MENU_ID_QUIT: i32 = 6;
 
 /// Events emitted by the platform system tray icon/menu back to GPUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayEvent {
     ToggleHistory,
     OpenSettings,
+    RepairHotkey,
     Quit,
 }
 
@@ -49,6 +52,7 @@ pub(super) fn event_for_menu_id(id: i32) -> Option<TrayEvent> {
     match id {
         MENU_ID_HISTORY => Some(TrayEvent::ToggleHistory),
         MENU_ID_SETTINGS => Some(TrayEvent::OpenSettings),
+        MENU_ID_REPAIR_HOTKEY => Some(TrayEvent::RepairHotkey),
         MENU_ID_QUIT => Some(TrayEvent::Quit),
         _ => None,
     }
@@ -85,6 +89,10 @@ mod tests {
         assert_eq!(
             event_for_menu_id(MENU_ID_SETTINGS),
             Some(TrayEvent::OpenSettings)
+        );
+        assert_eq!(
+            event_for_menu_id(MENU_ID_REPAIR_HOTKEY),
+            Some(TrayEvent::RepairHotkey)
         );
         assert_eq!(event_for_menu_id(MENU_ID_QUIT), Some(TrayEvent::Quit));
     }

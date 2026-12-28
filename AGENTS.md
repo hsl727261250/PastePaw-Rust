@@ -2,9 +2,9 @@
 
 Target strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**; fail compilation on unsupported targets.
 
-- **Current stage (UI only)**: Focus solely on the GPUI UI in `src/ui/` (organized by domain contexts: `tray/`, `settings/`, `history/`, `ai/`, `shared/`, and `window_shell/`). Core modules (`app`/`domain`/`infra`/`platform`) are intentionally removed; defer storage, clipboard capture, auto-paste, hotkeys, and AI requests until the UI is done.
+- **Current stage (UI only)**: Focus solely on the GPUI UI in `src/ui/` (organized by domain contexts: `tray/`, `hotkey/`, `settings/`, `history/`, `ai/`, `shared/`, and `window_shell/`). Core modules (`app`/`domain`/`infra`/`platform`) are intentionally removed; defer storage, clipboard capture, auto-paste, and AI requests until the UI is done.
 - **Zero extra configuration**: Use each platform's fixed defaults or computed behavior directly rather than user-facing knobs or speculative policy/config structs.
-- **Shared UI, minimal seam**: Keep `src/ui/{history,settings,ai,shared}/` platform-agnostic. Route platform window options and outer framing solely through `src/ui/window_shell/` (`window_options`, `settings_window_options`, `frame_panel`, `frame_settings`), keeping `linux.rs` and `windows.rs` unconditionally compiled while portable. Route OS-native tray backends strictly through `src/ui/tray/{linux,windows}.rs`.
+- **Shared UI, minimal seam**: Keep `src/ui/{history,settings,ai,shared}/` platform-agnostic. Route platform window options and outer framing solely through `src/ui/window_shell/` (`window_options`, `settings_window_options`, `frame_panel`, `frame_settings`), keeping `linux.rs` and `windows.rs` unconditionally compiled while portable. Route OS-native tray and global hotkey backends strictly through `src/ui/tray/{linux,windows}.rs` and `src/ui/hotkey/{linux,windows}.rs`.
 - **Minimum complexity**: Keep each domain context flat unless genuine separation is needed. Introduce seams only where the two target platforms actually diverge; prefer direct implementations and composition over wrapper traits or duplicated views.
 - **License**: `GPL-3.0-only` (see `LICENSE` and `README.md`).
 

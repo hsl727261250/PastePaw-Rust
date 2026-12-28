@@ -8,6 +8,7 @@
 //! Both `linux` and `windows` submodules stay unconditionally compiled while they
 //! only depend on portable GPUI types, preventing silent bit-rot across hosts.
 //! Linux-only D-Bus IPC for the GNOME Shell helper lives in `linux_shell.rs`.
+//! Windows-only display lookup lives in `windows_shell.rs`.
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod linux;
@@ -15,6 +16,8 @@ mod linux;
 mod linux_shell;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod windows;
+#[cfg(target_os = "windows")]
+mod windows_shell;
 
 use std::sync::Arc;
 
@@ -41,7 +44,9 @@ pub fn window_options(cx: &App) -> WindowOptions {
 
     #[cfg(target_os = "windows")]
     {
-        windows::window_options(cx)
+        windows_shell::capture_previous_focus();
+        let display_id = windows_shell::cursor_display_id();
+        windows::window_options(display_id, cx)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -56,7 +61,9 @@ pub fn restore_focus() {
     }
 
     #[cfg(target_os = "windows")]
-    {}
+    {
+        windows_shell::restore_focus();
+    }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
@@ -122,6 +129,16 @@ mod tests {
         let docked = linux::bottom_dock_bounds(display);
         assert_eq!(docked.origin.x, px(100.0));
         assert_eq!(docked.origin.y, px(798.0));
+        assert_eq!(docked.size.width, px(1920.0));
+        assert_eq!(docked.size.height, px(282.0));
+    }
+
+    #[test]
+    fn windows_bottom_dock_bounds_anchors_to_work_area_bottom() {
+        let work_area = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1032.0)));
+        let docked = windows::bottom_dock_bounds(work_area);
+        assert_eq!(docked.origin.x, px(0.0));
+        assert_eq!(docked.origin.y, px(750.0));
         assert_eq!(docked.size.width, px(1920.0));
         assert_eq!(docked.size.height, px(282.0));
     }

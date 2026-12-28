@@ -7,23 +7,62 @@ use gpui::{App, QuitMode, WindowHandle, prelude::*};
 use gpui_platform::application;
 
 use pastepaw_rust::ui::history::MainView;
+use pastepaw_rust::ui::hotkey::{self, HotkeyEvent};
 use pastepaw_rust::ui::settings::SettingsView;
 use pastepaw_rust::ui::tray::{self, TrayEvent};
 use pastepaw_rust::ui::window_shell;
+
+enum ShellEvent {
+    ToggleHistory,
+    OpenSettings,
+    RepairHotkey,
+    Quit,
+}
 
 fn main() {
     application()
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             let tray_events = tray::spawn();
+            let (hotkey_events, hotkey_handle) = hotkey::spawn();
+            let (tx, rx) = async_channel::unbounded();
+
+            let tray_tx = tx.clone();
+            cx.spawn(async move |_| {
+                while let Ok(event) = tray_events.recv().await {
+                    let shell_event = match event {
+                        TrayEvent::ToggleHistory => ShellEvent::ToggleHistory,
+                        TrayEvent::OpenSettings => ShellEvent::OpenSettings,
+                        TrayEvent::RepairHotkey => ShellEvent::RepairHotkey,
+                        TrayEvent::Quit => ShellEvent::Quit,
+                    };
+                    if tray_tx.send(shell_event).await.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+
+            cx.spawn(async move |_| {
+                while let Ok(event) = hotkey_events.recv().await {
+                    match event {
+                        HotkeyEvent::ToggleHistory => {
+                            if tx.send(ShellEvent::ToggleHistory).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })
+            .detach();
 
             cx.spawn(async move |cx| {
                 let mut history_window: Option<WindowHandle<MainView>> = None;
                 let mut settings_window: Option<WindowHandle<SettingsView>> = None;
 
-                while let Ok(event) = tray_events.recv().await {
+                while let Ok(event) = rx.recv().await {
                     match event {
-                        TrayEvent::ToggleHistory => {
+                        ShellEvent::ToggleHistory => {
                             let closed_existing = history_window.take().is_some_and(|handle| {
                                 handle.update(cx, |_, _, _| {}).is_ok()
                                     && {
@@ -43,7 +82,10 @@ fn main() {
                                 });
                                 match task.await {
                                     Ok(handle) => {
-                                        cx.update(|cx| cx.activate(true));
+                                        let _ = handle.update(cx, |_, window, cx| {
+                                            window.activate_window();
+                                            cx.activate(true);
+                                        });
                                         history_window = Some(handle);
                                     }
                                     Err(err) => {
@@ -52,7 +94,7 @@ fn main() {
                                 }
                             }
                         }
-                        TrayEvent::OpenSettings => {
+                        ShellEvent::OpenSettings => {
                             let focused_existing = settings_window.is_some_and(|handle| {
                                 handle
                                     .update(cx, |_, window, cx| {
@@ -80,7 +122,11 @@ fn main() {
                                 }
                             }
                         }
-                        TrayEvent::Quit => {
+                        ShellEvent::RepairHotkey => {
+                            hotkey_handle.repair();
+                        }
+                        ShellEvent::Quit => {
+                            hotkey_handle.release();
                             cx.update(|cx| cx.quit());
                             break;
                         }

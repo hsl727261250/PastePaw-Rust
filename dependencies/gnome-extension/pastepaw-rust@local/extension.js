@@ -1,12 +1,17 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const APP_ID = 'pastepaw-rust';
 // Matches `src/ui/shared/layout.rs`: PANEL_HEIGHT (282).
 const WINDOW_HEIGHT = 282;
+
+const HOTKEY_ACCELERATOR = '<Super>v';
+const SHELL_KEYBINDINGS_SCHEMA = 'org.gnome.shell.keybindings';
+const MESSAGE_TRAY_KEY = 'toggle-message-tray';
 
 const DBUS_BUS_NAME = 'org.pastepaw.ShellHelper';
 const DBUS_OBJECT_PATH = '/org/pastepaw/ShellHelper';
@@ -21,6 +26,9 @@ const DBUS_INTERFACE_XML = `
       <arg type="i" direction="out" name="height"/>
     </method>
     <method name="RestoreFocus"/>
+    <method name="AcquireHotkey"/>
+    <method name="ReleaseHotkey"/>
+    <signal name="HotkeyActivated"/>
   </interface>
 </node>
 `;
@@ -88,6 +96,16 @@ class ShellHelperService {
     RestoreFocus() {
         this._extension._restorePreviousFocus();
     }
+
+    AcquireHotkeyAsync(_params, invocation) {
+        this._extension._acquireHotkey(invocation.get_sender());
+        invocation.return_value(null);
+    }
+
+    ReleaseHotkeyAsync(_params, invocation) {
+        this._extension._releaseHotkey(invocation.get_sender());
+        invocation.return_value(null);
+    }
 }
 
 export default class PastePawBottomDockExtension extends Extension {
@@ -103,6 +121,14 @@ export default class PastePawBottomDockExtension extends Extension {
         this._pendingOpen = null;
         this._previousFocusWindow = null;
         this._previousFocusUnmanagedId = 0;
+
+        this._hotkeyOwner = null;
+        this._hotkeyOwnerWatchId = 0;
+        this._hotkeyActionId = 0;
+        this._hotkeyBindingName = null;
+        this._hotkeySignalId = 0;
+        this._savedMessageTrayBindings = null;
+        this._shellKeybindingsSettings = null;
 
         this._createdId = global.display.connect(
             'window-created',
@@ -131,6 +157,7 @@ export default class PastePawBottomDockExtension extends Extension {
     }
 
     disable() {
+        this._releaseHotkey();
         this._unexportDbus();
         this._clearPendingOpen();
         this._clearPreviousFocus();
@@ -184,6 +211,112 @@ export default class PastePawBottomDockExtension extends Extension {
             this._dbusExported = null;
         }
         this._dbusService = null;
+    }
+
+    _acquireHotkey(sender) {
+        if (!sender)
+            return;
+
+        this._ungrabHotkeyOnly();
+        this._clearHotkeyOwnerWatch();
+
+        if (!this._shellKeybindingsSettings)
+            this._shellKeybindingsSettings = new Gio.Settings({schema_id: SHELL_KEYBINDINGS_SCHEMA});
+
+        const currentBindings = this._shellKeybindingsSettings.get_strv(MESSAGE_TRAY_KEY);
+        if (this._savedMessageTrayBindings === null)
+            this._savedMessageTrayBindings = [...currentBindings];
+
+        const filtered = currentBindings.filter(
+            binding => binding.toLowerCase() !== HOTKEY_ACCELERATOR.toLowerCase(),
+        );
+        if (filtered.length !== currentBindings.length)
+            this._shellKeybindingsSettings.set_strv(MESSAGE_TRAY_KEY, filtered);
+
+        const actionId = global.display.grab_accelerator(
+            HOTKEY_ACCELERATOR,
+            Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
+        );
+        if (actionId === Meta.KeyBindingAction.NONE) {
+            console.warn(`pastepaw-rust@local: failed to grab ${HOTKEY_ACCELERATOR}`);
+            this._restoreMessageTrayBindings();
+            return;
+        }
+
+        this._hotkeyActionId = actionId;
+        this._hotkeyBindingName = Meta.external_binding_name_for_action(actionId);
+        Main.wm.allowKeybinding(this._hotkeyBindingName, Shell.ActionMode.NORMAL);
+
+        this._hotkeySignalId = global.display.connect(
+            'accelerator-activated',
+            (_display, action) => {
+                if (action === this._hotkeyActionId)
+                    this._emitHotkeyActivated();
+            },
+        );
+
+        this._hotkeyOwner = sender;
+        this._hotkeyOwnerWatchId = Gio.DBus.session.signal_subscribe(
+            'org.freedesktop.DBus',
+            'org.freedesktop.DBus',
+            'NameOwnerChanged',
+            '/org/freedesktop/DBus',
+            sender,
+            Gio.DBusSignalFlags.NONE,
+            (_conn, _busSender, _objPath, _iface, _signalName, params) => {
+                const [name, _oldOwner, newOwner] = params.deepUnpack();
+                if (name === sender && !newOwner)
+                    this._releaseHotkey(sender);
+            },
+        );
+    }
+
+    _releaseHotkey(expectedSender = null) {
+        if (expectedSender && this._hotkeyOwner && expectedSender !== this._hotkeyOwner)
+            return;
+
+        this._clearHotkeyOwnerWatch();
+        this._ungrabHotkeyOnly();
+        this._restoreMessageTrayBindings();
+    }
+
+    _ungrabHotkeyOnly() {
+        if (this._hotkeySignalId) {
+            global.display.disconnect(this._hotkeySignalId);
+            this._hotkeySignalId = 0;
+        }
+        if (this._hotkeyBindingName) {
+            Main.wm.allowKeybinding(this._hotkeyBindingName, Shell.ActionMode.NONE);
+            this._hotkeyBindingName = null;
+        }
+        if (this._hotkeyActionId) {
+            global.display.ungrab_accelerator(this._hotkeyActionId);
+            this._hotkeyActionId = 0;
+        }
+    }
+
+    _clearHotkeyOwnerWatch() {
+        if (this._hotkeyOwnerWatchId) {
+            Gio.DBus.session.signal_unsubscribe(this._hotkeyOwnerWatchId);
+            this._hotkeyOwnerWatchId = 0;
+        }
+        this._hotkeyOwner = null;
+    }
+
+    _restoreMessageTrayBindings() {
+        if (this._savedMessageTrayBindings === null || !this._shellKeybindingsSettings)
+            return;
+
+        const saved = this._savedMessageTrayBindings;
+        this._savedMessageTrayBindings = null;
+        this._shellKeybindingsSettings.set_strv(MESSAGE_TRAY_KEY, saved);
+    }
+
+    _emitHotkeyActivated() {
+        if (!this._dbusExported)
+            return;
+
+        this._dbusExported.emit_signal('HotkeyActivated', null);
     }
 
     _prepareOpen(pid) {
