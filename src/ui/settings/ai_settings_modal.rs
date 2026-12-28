@@ -1,6 +1,6 @@
 use gpui::{AnyElement, div, prelude::*, px};
 
-use crate::ui::theme::ThemeTokens;
+use crate::ui::shared::theme::ThemeTokens;
 
 /// Compact modal for configuring the OpenAI-compatible AI endpoint (`base_url`, `api_key`, `model`).
 pub struct AiSettingsModal<'a> {

@@ -2,17 +2,12 @@ use std::sync::Arc;
 
 use gpui::{Context, ScrollEvent, ScrollHandle, Window, div, point, prelude::*, px};
 
-use crate::app::ai_service::AiService;
-use crate::app::clip_service::ClipService;
-use crate::app::settings_service::SettingsService;
-use crate::domain::clip::ClipId;
-use crate::ui::components::ai_panel::AiPanel;
-use crate::ui::components::ai_settings_modal::AiSettingsModal;
-use crate::ui::components::clip_list::ClipList;
-use crate::ui::components::control_bar::{ControlBar, ControlHoverTarget};
-use crate::ui::demo::{self, DisplayClip, FolderPill};
-use crate::ui::layout;
-use crate::ui::theme::ThemeTokens;
+use crate::ui::ai::AiPanel;
+use crate::ui::history::clip_list::ClipList;
+use crate::ui::history::control_bar::{ControlBar, ControlHoverTarget};
+use crate::ui::history::demo::{self, ClipId, DisplayClip, FolderPill};
+use crate::ui::shared::layout;
+use crate::ui::shared::theme::ThemeTokens;
 use crate::ui::window_shell;
 
 /// Tracks which interactive item currently holds pointer hover focus.
@@ -22,7 +17,7 @@ pub enum HoveredTarget {
     Clip(ClipId),
 }
 
-/// Ephemeral overlay shown above the main clip list.
+/// Ephemeral overlay shown above the history clip strip.
 #[derive(Debug, Clone, Default)]
 pub enum ActiveOverlay {
     #[default]
@@ -33,16 +28,10 @@ pub enum ActiveOverlay {
         answer: Option<String>,
         is_loading: bool,
     },
-    AiSettings,
 }
 
-/// Root GPUI view for Phase 1 UI preview: light horizontal strip with demo clips.
+/// Root GPUI view for the bottom clipboard history panel (demo data, UI-only stage).
 pub struct MainView {
-    pub clip_service: Arc<ClipService>,
-    pub ai_service: Arc<AiService>,
-    pub settings_service: Arc<SettingsService>,
-
-    // UI-only display state
     pub clips: Vec<DisplayClip>,
     pub folders: Vec<FolderPill>,
     pub selected_folder: Option<&'static str>,
@@ -54,20 +43,19 @@ pub struct MainView {
     scroll_handle: ScrollHandle,
 }
 
+impl Default for MainView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MainView {
-    pub fn new(
-        clip_service: Arc<ClipService>,
-        ai_service: Arc<AiService>,
-        settings_service: Arc<SettingsService>,
-    ) -> Self {
+    pub fn new() -> Self {
         let clips = demo::demo_clips();
         let folders = demo::demo_folders(clips.len());
         let selected_clip_id = clips.first().map(|clip| clip.summary.id.clone());
 
         Self {
-            clip_service,
-            ai_service,
-            settings_service,
             clips,
             folders,
             selected_folder: None,
@@ -130,11 +118,12 @@ impl Render for MainView {
         };
 
         let weak_control = cx.weak_entity();
-        let on_control_hover = Arc::new(move |target: ControlHoverTarget, hovered: bool, cx: &mut gpui::App| {
-            let _ = weak_control.update(cx, |this, cx| {
-                this.set_hovered(HoveredTarget::Control(target), hovered, cx);
+        let on_control_hover =
+            Arc::new(move |target: ControlHoverTarget, hovered: bool, cx: &mut gpui::App| {
+                let _ = weak_control.update(cx, |this, cx| {
+                    this.set_hovered(HoveredTarget::Control(target), hovered, cx);
+                });
             });
-        });
 
         let weak_clip = cx.weak_entity();
         let on_clip_hover = Arc::new(move |clip_id: ClipId, hovered: bool, cx: &mut gpui::App| {
@@ -196,18 +185,6 @@ impl Render for MainView {
                         prompt,
                         answer: answer.as_deref(),
                         is_loading: *is_loading,
-                        theme: self.theme,
-                    }
-                    .render_element(),
-                );
-            }
-            ActiveOverlay::AiSettings => {
-                let ai = self.settings_service.get().ai;
-                panel = panel.child(
-                    AiSettingsModal {
-                        base_url: &ai.base_url,
-                        model: &ai.model,
-                        has_api_key: !ai.api_key.is_empty(),
                         theme: self.theme,
                     }
                     .render_element(),

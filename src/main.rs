@@ -3,93 +3,86 @@
     windows_subsystem = "windows"
 )]
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
-use gpui::{App, QuitMode, prelude::*};
+use gpui::{App, QuitMode, WindowHandle, prelude::*};
 use gpui_platform::application;
 
-use pastepaw_rs::app::ai_service::AiService;
-use pastepaw_rs::app::clip_service::ClipService;
-use pastepaw_rs::app::settings_service::SettingsService;
-use pastepaw_rs::app::window_controller::WindowController;
-use pastepaw_rs::domain::ports::{ClipboardPort, InputInjector, WindowControl};
-use pastepaw_rs::infra::ai_client::OpenAiCompatibleClient;
-use pastepaw_rs::infra::settings_store::JsonSettingsStore;
-use pastepaw_rs::infra::storage::clip_repo::SqliteClipRepository;
-use pastepaw_rs::infra::storage::image_store::FileImageStore;
-use pastepaw_rs::ui::shell::main_view::MainView;
+use pastepaw_rs::ui::history::MainView;
+use pastepaw_rs::ui::settings::SettingsView;
+use pastepaw_rs::ui::tray::{self, TrayEvent};
 use pastepaw_rs::ui::window_shell;
 
-fn default_platform_adapters() -> (
-    Arc<dyn ClipboardPort>,
-    Arc<dyn InputInjector>,
-    Arc<dyn WindowControl>,
-) {
-    #[cfg(target_os = "linux")]
-    {
-        use pastepaw_rs::platform::linux::{
-            clipboard::LinuxClipboard, input::LinuxInputInjector, window::LinuxWindowControl,
-        };
-        (
-            Arc::new(LinuxClipboard),
-            Arc::new(LinuxInputInjector),
-            Arc::new(LinuxWindowControl),
-        )
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        use pastepaw_rs::platform::windows::{
-            clipboard::WindowsClipboard, input::WindowsInputInjector,
-            window::WindowsWindowControl,
-        };
-        (
-            Arc::new(WindowsClipboard),
-            Arc::new(WindowsInputInjector),
-            Arc::new(WindowsWindowControl),
-        )
-    }
-}
-
 fn main() {
-    let data_dir = PathBuf::from(".");
-    let clip_repo = Arc::new(SqliteClipRepository);
-    let image_store = Arc::new(FileImageStore::new(data_dir.join("images")));
-    let settings_store = Arc::new(JsonSettingsStore::new(data_dir.join("settings.json")));
-    let ai_client = Arc::new(OpenAiCompatibleClient);
-    let (clipboard_port, input_injector, window_control) = default_platform_adapters();
-
-    let settings_service = Arc::new(SettingsService::new(settings_store));
-    let window_controller = Arc::new(WindowController::new(window_control));
-    let clip_service = Arc::new(ClipService::new(
-        clip_repo.clone(),
-        image_store,
-        clipboard_port,
-        input_injector,
-        settings_service.clone(),
-        window_controller,
-    ));
-    let ai_service = Arc::new(AiService::new(
-        clip_repo,
-        settings_service.clone(),
-        ai_client,
-    ));
-
     application()
-        .with_quit_mode(QuitMode::LastWindowClosed)
+        .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
-            let window_options = window_shell::window_options(cx);
+            let tray_events = tray::spawn();
 
-            let clips = clip_service.clone();
-            let ai = ai_service.clone();
-            let settings = settings_service.clone();
+            cx.spawn(async move |cx| {
+                let mut history_window: Option<WindowHandle<MainView>> = None;
+                let mut settings_window: Option<WindowHandle<SettingsView>> = None;
 
-            cx.open_window(window_options, move |_, cx| {
-                cx.new(|_| MainView::new(clips, ai, settings))
+                while let Ok(event) = tray_events.recv().await {
+                    match event {
+                        TrayEvent::ToggleHistory => {
+                            let closed_existing = history_window
+                                .take()
+                                .is_some_and(|handle| {
+                                    handle
+                                        .update(cx, |_, window, _| window.remove_window())
+                                        .is_ok()
+                                });
+
+                            if !closed_existing {
+                                let task = cx.update(|cx| {
+                                    let options = window_shell::window_options(cx);
+                                    cx.open_window(options, |_, cx| cx.new(|_| MainView::new()))
+                                });
+                                match task.await {
+                                    Ok(handle) => {
+                                        cx.update(|cx| cx.activate(true));
+                                        history_window = Some(handle);
+                                    }
+                                    Err(err) => {
+                                        eprintln!("pastepaw-rs: failed to open history panel: {err:#}");
+                                    }
+                                }
+                            }
+                        }
+                        TrayEvent::OpenSettings => {
+                            let focused_existing = settings_window.is_some_and(|handle| {
+                                handle
+                                    .update(cx, |_, window, cx| {
+                                        window.activate_window();
+                                        cx.activate(true);
+                                    })
+                                    .is_ok()
+                            });
+
+                            if !focused_existing {
+                                let task = cx.update(|cx| {
+                                    let options = window_shell::settings_window_options(cx);
+                                    cx.open_window(options, |_, cx| {
+                                        cx.new(|_| SettingsView::new())
+                                    })
+                                });
+                                match task.await {
+                                    Ok(handle) => {
+                                        cx.update(|cx| cx.activate(true));
+                                        settings_window = Some(handle);
+                                    }
+                                    Err(err) => {
+                                        eprintln!("pastepaw-rs: failed to open settings window: {err:#}");
+                                    }
+                                }
+                            }
+                        }
+                        TrayEvent::Quit => {
+                            cx.update(|cx| cx.quit());
+                            break;
+                        }
+                    }
+                }
             })
-            .detach_and_log_err(cx);
-
-            cx.activate(true);
+            .detach();
         });
 }

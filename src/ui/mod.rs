@@ -1,13 +1,8 @@
-//! GPUI presentation layer for Phase 1.
-//!
-//! Views talk to `app` services and hold only ephemeral UI state
-//! (selected clip, search text, active AI panel / AI settings overlay).
+//! GPUI presentation layer organized by domain contexts (UI-only stage).
 
-pub mod actions;
-pub mod components;
-pub mod demo;
-pub mod icons;
-pub mod layout;
-pub mod shell;
-pub mod theme;
+pub mod ai;
+pub mod history;
+pub mod settings;
+pub mod shared;
+pub mod tray;
 pub mod window_shell;

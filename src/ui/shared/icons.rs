@@ -1,4 +1,13 @@
-//! Minimal inline SVG icons for the control bar and clip card headers.
+//! Inline SVG icons and embedded PNG assets copied from PastePaw (`assets/icons/`).
+
+/// App icon (`128x128.png`) shown in UI surfaces such as the Settings window.
+pub const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/128x128.png");
+
+/// Dark paw tray icon (`tray.png`) for light system panels/taskbars.
+pub const TRAY_ICON_LIGHT_PNG: &[u8] = include_bytes!("../../../assets/icons/tray.png");
+
+/// White paw tray icon (`tray_white.png`) for dark system panels/taskbars.
+pub const TRAY_ICON_DARK_PNG: &[u8] = include_bytes!("../../../assets/icons/tray_white.png");
 
 /// Geometric icon variants rendered in the colored clip card header bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

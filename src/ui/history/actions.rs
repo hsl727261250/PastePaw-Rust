@@ -1,4 +1,4 @@
-//! Keyboard actions for the Phase 1 clipboard window.
+//! Keyboard actions for the bottom clipboard history panel.
 
 gpui::actions!(
     pastepaw,
@@ -10,6 +10,5 @@ gpui::actions!(
         DeleteSelected,
         SelectPrevious,
         SelectNext,
-        OpenAiSettings,
     ]
 );

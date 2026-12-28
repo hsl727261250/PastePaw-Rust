@@ -5,10 +5,10 @@ use gpui::{
     div, prelude::*, px, rgba, svg, white,
 };
 
-use crate::ui::demo::FolderPill;
-use crate::ui::icons;
-use crate::ui::layout;
-use crate::ui::theme::{self, ThemeTokens};
+use crate::ui::history::demo::FolderPill;
+use crate::ui::shared::icons;
+use crate::ui::shared::layout;
+use crate::ui::shared::theme::{self, ThemeTokens};
 
 const HOVER_SPRING: SpringConfig = SpringConfig::new(420.0, 32.0, 1.0);
 
@@ -78,7 +78,7 @@ impl<'a> ControlBar<'a> {
                         SpringAnimation::new(HOVER_SPRING).to(target_val),
                         move |el, t| {
                             let t_clamped = t.clamp(0.0, 1.0);
-                            el.top(px(-1.0 * t))
+                            el.top(px(-t))
                                 .bg(icon_color.opacity(0.14 * t_clamped))
                                 .border_color(icon_color.opacity(0.28 * t_clamped))
                                 .shadow(vec![

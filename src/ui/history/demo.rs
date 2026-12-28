@@ -1,12 +1,35 @@
-//! UI-only demo data and asset lookup for visual inspection.
-//!
-//! Kept strictly inside `src/ui/` so `src/domain/` remains free of UI-only
-//! concepts such as folders, source apps, and icons.
+//! UI-only demo data, local display types, and asset lookup for visual inspection.
 
 use std::path::{Path, PathBuf};
 
-use crate::domain::clip::{ClipId, ClipKind, ClipSummary, TimestampMs};
-use crate::ui::icons::AppIcon;
+use crate::ui::shared::icons::AppIcon;
+
+/// UI-local clip identifier used until core domain modules are introduced.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ClipId(pub String);
+
+/// UI-local clip content kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipKind {
+    Text,
+    Image,
+}
+
+/// UI-local timestamp in milliseconds since Unix epoch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimestampMs(pub i64);
+
+/// UI-local clip summary used by history panel preview components.
+#[derive(Debug, Clone)]
+pub struct ClipSummary {
+    pub id: ClipId,
+    pub kind: ClipKind,
+    pub preview: String,
+    pub content_len: usize,
+    pub image_path: Option<String>,
+    pub image_size_bytes: Option<u64>,
+    pub created_at: TimestampMs,
+}
 
 /// Display-only folder pill shown in the control bar.
 #[derive(Debug, Clone)]

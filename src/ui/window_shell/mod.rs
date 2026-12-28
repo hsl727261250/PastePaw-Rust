@@ -15,12 +15,15 @@ mod windows;
 
 use gpui::{App, Div, WindowOptions};
 
-use crate::ui::theme::ThemeTokens;
+use crate::ui::shared::theme::ThemeTokens;
 
-/// Shared application/window identifier used by Linux (`app_id` / GNOME extension) and Windows.
+/// Shared application/window identifier for the bottom history panel (matched by the GNOME extension).
 pub const APP_ID: &str = "pastepaw-rs";
 
-/// Build the target platform's GPUI `WindowOptions`.
+/// Distinct identifier for the Settings window so the GNOME bottom-dock extension does not hijack it.
+pub const SETTINGS_APP_ID: &str = "pastepaw-rs-settings";
+
+/// Build the target platform's GPUI `WindowOptions` for the bottom history panel.
 pub fn window_options(cx: &App) -> WindowOptions {
     #[cfg(target_os = "linux")]
     {
@@ -30,6 +33,22 @@ pub fn window_options(cx: &App) -> WindowOptions {
     #[cfg(target_os = "windows")]
     {
         windows::window_options(cx)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    compile_error!("pastepaw-rs only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+}
+
+/// Build GPUI `WindowOptions` for the standalone centered Settings window.
+pub fn settings_window_options(cx: &App) -> WindowOptions {
+    #[cfg(target_os = "linux")]
+    {
+        linux::settings_window_options(cx)
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        windows::settings_window_options(cx)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]

@@ -3,9 +3,9 @@ use gpui::{
     div, prelude::*, px, size,
 };
 
-use super::APP_ID;
-use crate::ui::layout;
-use crate::ui::theme::ThemeTokens;
+use super::{APP_ID, SETTINGS_APP_ID};
+use crate::ui::shared::layout;
+use crate::ui::shared::theme::ThemeTokens;
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1100.0;
 
@@ -24,6 +24,26 @@ pub(super) fn window_options(cx: &App) -> WindowOptions {
         }),
         window_background: WindowBackgroundAppearance::Opaque,
         app_id: Some(APP_ID.into()),
+        ..Default::default()
+    }
+}
+
+pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
+    let bounds = Bounds::centered(
+        None,
+        size(px(layout::SETTINGS_WIDTH), px(layout::SETTINGS_HEIGHT)),
+        cx,
+    );
+
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("PastePaw Settings".into()),
+            ..Default::default()
+        }),
+        window_background: WindowBackgroundAppearance::Opaque,
+        is_resizable: false,
+        app_id: Some(SETTINGS_APP_ID.into()),
         ..Default::default()
     }
 }

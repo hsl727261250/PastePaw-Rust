@@ -5,11 +5,10 @@ use gpui::{
     SpringConfig, div, img, linear_color_stop, linear_gradient, prelude::*, px, rgba, svg,
 };
 
-use crate::domain::clip::{ClipId, ClipKind};
-use crate::ui::demo::DisplayClip;
-use crate::ui::icons;
-use crate::ui::layout;
-use crate::ui::theme::{self, ThemeTokens};
+use crate::ui::history::demo::{ClipId, ClipKind, DisplayClip};
+use crate::ui::shared::icons;
+use crate::ui::shared::layout;
+use crate::ui::shared::theme::{self, ThemeTokens};
 
 const CARD_HOVER_SPRING: SpringConfig = SpringConfig::new(400.0, 30.0, 1.0);
 

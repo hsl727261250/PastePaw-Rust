@@ -1,10 +1,9 @@
 use gpui::{AnyElement, ScrollHandle, div, prelude::*, px};
 
-use crate::domain::clip::ClipId;
-use crate::ui::components::clip_card::{ClipCard, ClipHoverCallback};
-use crate::ui::demo::DisplayClip;
-use crate::ui::layout;
-use crate::ui::theme::ThemeTokens;
+use crate::ui::history::clip_card::{ClipCard, ClipHoverCallback};
+use crate::ui::history::demo::{ClipId, DisplayClip};
+use crate::ui::shared::layout;
+use crate::ui::shared::theme::ThemeTokens;
 
 /// Horizontal scrollable clip strip with loading and empty states.
 pub struct ClipList<'a> {

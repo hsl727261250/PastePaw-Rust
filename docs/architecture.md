@@ -1,77 +1,94 @@
 # Architecture Design: pastepaw-rs (UI Stage)
 
-Rewriting `/home/hsl/project/PastePaw` (Tauri 2 + React + Windows-only) as a **Rust + GPUI** desktop application targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**.
+Rewriting `/home/hsl/project/PastePaw` (Tauri 2 + React + Windows-only, GPL-3.0) as a **Rust + GPUI** desktop application (`GPL-3.0-only`) targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**.
 
 ## 1. Current Stage: UI Only
 
-The project is currently focused solely on completing the **GPUI UI layer** and visual interactions using local demo data:
-- Core modules (`src/app/`, `src/domain/`, `src/infra/`, `src/platform/`) have been removed from the repository for now.
+The project is currently focused solely on completing the **GPUI UI layer** and desktop shell interactions using local demo data:
+- Core modules (`src/app/`, `src/domain/`, `src/infra/`, `src/platform/`) are removed for now.
 - Storage, clipboard capture, deduplication, auto-paste, global hotkeys, and AI requests are deferred until the UI is finished.
-
-> **Current build note:** `src/lib.rs`, `src/main.rs`, and `src/ui/{demo.rs, shell/main_view.rs, components/clip_card.rs, components/clip_list.rs}` still reference the removed `app`/`domain`/`infra`/`platform` modules. Replacing those references with UI-local types/state is the prerequisite to compile and preview the standalone UI.
+- The app runs with `QuitMode::Explicit`: launching enters the system tray without opening any window, closing a window does not terminate the process, and only **Quit** in the tray menu exits.
 
 ## 2. Development Principles
 
 1. **Exact target platforms only**: Support strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**. Keep code targeted to these two environments without legacy OS, X11, or fallback compatibility layers; fail compilation on unsupported targets.
 2. **Zero extra configuration**: Minimize user-facing knobs and avoid speculative policy or settings structs. Each platform uses its own fixed defaults or computed behavior directly.
-3. **UI-first, staged execution**: Finish the GPUI interface and interactions before introducing core business logic, persistence, OS hooks, or network clients.
-4. **Minimal platform seam, shared UI**: Keep `src/ui/shell/` and `src/ui/components/` platform-agnostic and free of `#[cfg(target_os = ...)]`. Isolate OS-specific GPUI window creation and outer framing inside `src/ui/window_shell/`.
+3. **UI-first, domain-partitioned layout**: Organize `src/ui/` by DDD bounded contexts (`tray/`, `settings/`, `history/`, `ai/`, `shared/`), keeping files flat inside each context rather than creating empty sublayers.
+4. **Minimal platform seams**: Keep `src/ui/{history,settings,ai,shared}/` platform-agnostic and free of `#[cfg(target_os = ...)]`. Isolate window creation and outer framing in `src/ui/window_shell/`, and OS-native tray backends in `src/ui/tray/{linux,windows}.rs`.
 5. **Minimum complexity**: Add a seam only where Windows and Ubuntu GNOME Wayland actually diverge; prefer direct platform implementations and element composition over wrapper traits or duplicated views.
 
-## 3. Current Repository Layout
+## 3. Repository Layout
 
 ```text
-├── assets/demo/                     # Demo screenshots used by preview clip cards
+├── assets/
+│   ├── demo/                        # Demo screenshots used by preview clip cards
+│   └── icons/                       # Full icon set copied from PastePaw (`src-tauri/icons`)
 ├── contrib/gnome-extension/
-│   └── pastepaw-rs@local/           # GNOME Shell 50 bottom-dock helper (Ubuntu 26.04+ Wayland)
+│   └── pastepaw-rs@local/           # GNOME Shell 50 bottom-dock helper (matches `app_id = "pastepaw-rs"`)
 ├── docs/
 │   ├── agents/                      # Skill/tracker/domain doc conventions
 │   └── architecture.md              # This document
+├── LICENSE                          # GNU GPLv3
+├── README.md                        # Overview, tray behavior, GPLv3 & PastePaw attribution
 └── src/
-    ├── main.rs                      # Entry shell (still references deleted core modules)
-    ├── lib.rs                       # Module declarations (still declares deleted core modules)
-    └── ui/                          # GPUI presentation layer
-        ├── layout.rs                # Shared panel/card metrics
-        ├── theme.rs                 # ThemeTokens and color helpers
-        ├── icons.rs                 # Embedded SVG icons
-        ├── demo.rs                  # Preview demo clips & folders
-        ├── actions.rs               # Keyboard actions
-        ├── window_shell/            # Cross-platform GPUI window-shell seam
-        │   ├── mod.rs               # APP_ID, window_options, frame_panel
-        │   ├── linux.rs             # Ubuntu 26.04+ GNOME Wayland floating panel & bottom-dock options
-        │   └── windows.rs           # Windows 11 26H2+ native framed window & options
-        ├── shell/main_view.rs       # Platform-agnostic root view + ActiveOverlay
-        └── components/              # Platform-agnostic GPUI components
-            ├── control_bar.rs       # Search, folder pills, and actions
-            ├── clip_list.rs         # Horizontal clip strip (loading / empty states)
-            ├── clip_card.rs         # Text/Image preview card
-            ├── ai_panel.rs          # Ask AI overlay panel
-            └── ai_settings_modal.rs # Base URL / Model / API Key overlay
+    ├── lib.rs                       # Exports `ui` only
+    ├── main.rs                      # `QuitMode::Explicit` entrypoint coordinating tray, history, and settings windows
+    └── ui/
+        ├── tray/                    # System tray icon + context menu context
+        │   ├── mod.rs               # TrayEvent, menu labels/IDs, icon selection, `spawn()`
+        │   ├── linux.rs             # Pure-Rust `zbus` StatusNotifierItem + DBusMenu + portal theme watch
+        │   └── windows.rs           # Win32 `Shell_NotifyIconW` + popup menu + double-click timer
+        ├── settings/                # Application configuration window + AI settings context
+        │   ├── mod.rs
+        │   ├── settings_view.rs     # Minimal singleton placeholder window (`app_id = "pastepaw-rs-settings"`)
+        │   └── ai_settings_modal.rs # AI endpoint settings component (moved from history overlays)
+        ├── history/                 # Bottom clipboard history panel context
+        │   ├── mod.rs
+        │   ├── main_view.rs         # Root horizontal panel view (`ActiveOverlay::AskAi` only)
+        │   ├── control_bar.rs       # Search icon, folder pills, and actions
+        │   ├── clip_list.rs         # Horizontal clip strip (loading / empty states)
+        │   ├── clip_card.rs         # Text/Image preview card
+        │   ├── demo.rs              # UI-local clip types & demo data
+        │   └── actions.rs           # History panel keyboard actions
+        ├── ai/                      # Ask AI dialog/overlay context
+        │   ├── mod.rs
+        │   └── ai_panel.rs          # Ask AI overlay panel
+        ├── shared/                  # Cross-context UI primitives
+        │   ├── mod.rs
+        │   ├── theme.rs             # ThemeTokens and color helpers
+        │   ├── layout.rs            # Panel, card, and settings window metrics
+        │   └── icons.rs             # Inline SVGs and embedded PNG bytes from `assets/icons/`
+        └── window_shell/            # Cross-platform GPUI window-shell seam
+            ├── mod.rs               # APP_ID, SETTINGS_APP_ID, window_options, settings_window_options, frame_panel
+            ├── linux.rs             # Bottom-dock transparent history panel & centered opaque settings window
+            └── windows.rs           # Native framed history panel & centered opaque settings window
 ```
 
-## 4. Cross-Platform UI Split (`src/ui/window_shell/`)
+## 4. Platform Seams
 
-Most UI code is shared GPUI rendering in `src/ui/shell/` and `src/ui/components/`. Platform differences live behind two functions in `src/ui/window_shell/`:
+### `src/ui/window_shell/`
 
-| Target | Module | Behavior |
+| Target | History Panel (`APP_ID = "pastepaw-rs"`) | Settings Window (`SETTINGS_APP_ID = "pastepaw-rs-settings"`) |
 | --- | --- | --- |
-| Ubuntu 26.04+ GNOME Wayland | `src/ui/window_shell/linux.rs` | Client decorations, transparent background, bottom-docked bounds (`layout::WINDOW_HEIGHT` = `282px`, matching `contrib/gnome-extension/pastepaw-rs@local/`), `8px` outer margin, `16px` rounded panel border/shadow, `app_id = "pastepaw-rs"`. |
-| Windows 11 26H2+ | `src/ui/window_shell/windows.rs` | Native titlebar, opaque background, centered bounds (`layout::PANEL_HEIGHT` = `266px`), panel rendered flush inside the OS frame. |
+| Ubuntu 26.04+ GNOME Wayland (`linux.rs`) | Client decorations, transparent background, bottom-docked bounds (`layout::WINDOW_HEIGHT = 282px`, matching `pastepaw-rs@local`), `8px` margin, `16px` rounded border/shadow. | Native titlebar, opaque background, centered `520×360` non-resizable window; distinct `app_id` prevents `pastepaw-rs@local` from docking it to the bottom edge. |
+| Windows 11 26H2+ (`windows.rs`) | Native titlebar, opaque background, centered `1100×266`, panel rendered flush inside the OS frame. | Native titlebar, opaque background, centered `520×360` non-resizable window. |
 
-Maintenance rules:
-1. Keep platform dispatch strictly inside `src/ui/window_shell/mod.rs`, failing compilation with `compile_error!` on unsupported targets.
-2. Keep `window_shell/linux.rs` and `window_shell/windows.rs` unconditionally compiled while they depend only on portable GPUI types, so `cargo test` type-checks both targets from either host. Gate only future raw OS calls (e.g., Win32 DWM) when introduced.
-3. Implement each target's fixed defaults directly inside `linux.rs` and `windows.rs` instead of threading policy/config structs through `MainView`.
-4. Compose differing per-OS controls via element slots or values returned by `window_shell` instead of duplicating entire views or components.
+`window_shell/{linux,windows}.rs` remain unconditionally compiled because they depend only on portable GPUI types.
 
-## 5. Next UI Steps & Deferred Core Work
+### `src/ui/tray/`
 
-### Current UI Stage
-1. Decouple `src/lib.rs`, `src/main.rs`, and `src/ui/` from the deleted `app`/`domain`/`infra`/`platform` modules using minimal UI-local types so the standalone UI compiles and runs.
-2. Complete GPUI interactions and visual polish (keyboard navigation, search input, card selection/actions, scroll feel, `AiPanel`, `AiSettingsModal`).
-3. Verify window framing and layout on both Ubuntu 26.04+ GNOME Wayland and Windows 11 26H2+.
+Both platforms expose the same interaction contract:
+- **Left single-click / Right single-click**: open context menu (`PastePaw v0.1.0` disabled, `History Panel` toggle, `Settings` open/focus singleton, separator, `Quit`).
+- **Left double-click**: open/focus Settings window (`TrayEvent::OpenSettings`).
+- **Tray icon appearance**: dynamically picks `tray_white.png` for dark panels/taskbars and `tray.png` for light panels/taskbars, falling back to `tray_white.png` if detection fails.
 
-### Deferred Until After UI
+| Target | Module | Implementation |
+| --- | --- | --- |
+| Ubuntu 26.04+ GNOME Wayland | `src/ui/tray/linux.rs` | Pure-Rust `zbus` `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` + `png` ARGB32 pixmap decoding + `org.freedesktop.portal.Settings` color-scheme read/watch (zero GTK/libayatana C dependencies). |
+| Windows 11 26H2+ | `src/ui/tray/windows.rs` | Direct Win32 `Shell_NotifyIconW` on a hidden message window, `GetDoubleClickTime()` timer to separate left single-click menu from double-click, `CreateIconFromResourceEx` PNG icons, and `SystemUsesLightTheme` registry read. |
+
+## 5. Deferred Core Work
+
 - Clipboard capture & deduplication (`ContentHash`, `Self-Paste`)
 - SQLite metadata storage & on-disk PNG storage
 - Global hotkey toggle, foreground focus restoration, and auto-paste injection (`Shift+Insert` / `Ctrl+V`)

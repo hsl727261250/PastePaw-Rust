@@ -1,6 +1,6 @@
 use gpui::{AnyElement, div, prelude::*, px};
 
-use crate::ui::theme::ThemeTokens;
+use crate::ui::shared::theme::ThemeTokens;
 
 /// Overlay panel for asking AI about the currently selected text clip.
 pub struct AiPanel<'a> {
