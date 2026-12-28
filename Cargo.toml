@@ -1,5 +1,5 @@
 [package]
-name = "pastepaw-rs"
+name = "pastepaw-rust"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
@@ -46,14 +46,14 @@ This package installs the desktop binary, application icons, desktop entries, \
 demo preview assets, and the GNOME Shell bottom-dock helper extension."""
 maintainer-scripts = "scripts/packaging/linux/maintainer-scripts"
 assets = [
-    ["target/release/pastepaw-rs", "usr/bin/pastepaw-rs", "755"],
-    ["scripts/packaging/linux/pastepaw-rs.desktop", "usr/share/applications/pastepaw-rs.desktop", "644"],
-    ["scripts/packaging/linux/pastepaw-rs-settings.desktop", "usr/share/applications/pastepaw-rs-settings.desktop", "644"],
-    ["dependencies/assets/icons/32x32.png", "usr/share/icons/hicolor/32x32/apps/pastepaw-rs.png", "644"],
-    ["dependencies/assets/icons/64x64.png", "usr/share/icons/hicolor/64x64/apps/pastepaw-rs.png", "644"],
-    ["dependencies/assets/icons/128x128.png", "usr/share/icons/hicolor/128x128/apps/pastepaw-rs.png", "644"],
-    ["dependencies/assets/icons/128x128@2x.png", "usr/share/icons/hicolor/256x256/apps/pastepaw-rs.png", "644"],
-    ["dependencies/gnome-extension/pastepaw-rs@local/*", "usr/share/gnome-shell/extensions/pastepaw-rs@local/", "644"],
-    ["dependencies/assets/demo/*", "usr/share/pastepaw-rs/assets/demo/", "644"],
-    ["README.md", "usr/share/doc/pastepaw-rs/README.md", "644"],
+    ["target/release/pastepaw-rust", "usr/bin/pastepaw-rust", "755"],
+    ["scripts/packaging/linux/pastepaw-rust.desktop", "usr/share/applications/pastepaw-rust.desktop", "644"],
+    ["scripts/packaging/linux/pastepaw-rust-settings.desktop", "usr/share/applications/pastepaw-rust-settings.desktop", "644"],
+    ["dependencies/assets/icons/32x32.png", "usr/share/icons/hicolor/32x32/apps/pastepaw-rust.png", "644"],
+    ["dependencies/assets/icons/64x64.png", "usr/share/icons/hicolor/64x64/apps/pastepaw-rust.png", "644"],
+    ["dependencies/assets/icons/128x128.png", "usr/share/icons/hicolor/128x128/apps/pastepaw-rust.png", "644"],
+    ["dependencies/assets/icons/128x128@2x.png", "usr/share/icons/hicolor/256x256/apps/pastepaw-rust.png", "644"],
+    ["dependencies/gnome-extension/pastepaw-rust@local/*", "usr/share/gnome-shell/extensions/pastepaw-rust@local/", "644"],
+    ["dependencies/assets/demo/*", "usr/share/pastepaw-rust/assets/demo/", "644"],
+    ["README.md", "usr/share/doc/pastepaw-rust/README.md", "644"],
 ]

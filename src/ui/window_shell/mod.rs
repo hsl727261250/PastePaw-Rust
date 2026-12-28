@@ -23,10 +23,10 @@ use gpui::{App, Div, Image, WindowOptions};
 use crate::ui::shared::theme::ThemeTokens;
 
 /// Shared application/window identifier for the bottom history panel (matched by the GNOME extension).
-pub const APP_ID: &str = "pastepaw-rs";
+pub const APP_ID: &str = "pastepaw-rust";
 
 /// Distinct identifier for the Settings window so the GNOME bottom-dock extension does not hijack it.
-pub const SETTINGS_APP_ID: &str = "pastepaw-rs-settings";
+pub const SETTINGS_APP_ID: &str = "pastepaw-rust-settings";
 
 /// Display title shared by the Settings window header and native titlebar.
 pub(super) const SETTINGS_TITLE: &str = "PastePaw Settings";
@@ -45,7 +45,7 @@ pub fn window_options(cx: &App) -> WindowOptions {
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    compile_error!("pastepaw-rs only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
 }
 
 /// Ask the platform shell to restore focus to the window that was active before the panel opened.
@@ -59,7 +59,7 @@ pub fn restore_focus() {
     {}
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    compile_error!("pastepaw-rs only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
 }
 
 /// Build GPUI `WindowOptions` for the standalone centered Settings window.
@@ -75,7 +75,7 @@ pub fn settings_window_options(cx: &App) -> WindowOptions {
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    compile_error!("pastepaw-rs only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
 }
 
 /// Wrap the platform-agnostic root panel with the target platform's window frame.
@@ -91,7 +91,7 @@ pub fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    compile_error!("pastepaw-rs only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
 }
 
 /// Wrap the platform-agnostic Settings view with target-specific window chrome.
@@ -107,7 +107,7 @@ pub fn frame_settings(content: Div, app_icon: Arc<Image>, theme: ThemeTokens) ->
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    compile_error!("pastepaw-rs only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 # PastePaw Bottom Dock (GNOME Shell 50 Extension)
 
-Compositor helper for `pastepaw-rs` on Ubuntu 26.04+ / GNOME Shell 50 Wayland (where `zwlr_layer_shell_v1` is not available).
+Compositor helper for `pastepaw-rust` on Ubuntu 26.04+ / GNOME Shell 50 Wayland (where `zwlr_layer_shell_v1` is not available).
 
-It matches windows with `app_id` / `wm_class` equal to `pastepaw-rs` (leaving `pastepaw-rs-settings` untouched) and uses zero GNOME Shell prototype patches:
+It matches windows with `app_id` / `wm_class` equal to `pastepaw-rust` (leaving `pastepaw-rust-settings` untouched) and uses zero GNOME Shell prototype patches:
 - exposes `org.pastepaw.ShellHelper` at `/org/pastepaw/ShellHelper` on the session bus for pre-registering upcoming panel opens by PID, reading the active monitor's logical work area, and restoring focus when closed from the tray,
 - locks the new panel window invisible (`actor.opacity = 0`) and calls `Main.wm.skipNextEffect()` as soon as it is created (even before `wm-class` arrives, via the pre-registered PID),
 - repositions and sizes the window in `Meta.LaterType.BEFORE_REDRAW` after verifying a non-zero buffer rect (`282px` tall, matching `layout::PANEL_HEIGHT`, flush along the active monitor's bottom work area edge above Ubuntu Dock),
@@ -15,14 +15,14 @@ Because the history panel is closed via `window.remove_window()` on blur/toggle,
 Symlink this directory into GNOME Shell's user extensions directory:
 
 ```bash
-ln -sfn /home/hsl/project/pastepaw-rs/dependencies/gnome-extension/pastepaw-rs@local \
-  ~/.local/share/gnome-shell/extensions/pastepaw-rs@local
+ln -sfn /home/hsl/project/pastepaw-rs/dependencies/gnome-extension/pastepaw-rust@local \
+  ~/.local/share/gnome-shell/extensions/pastepaw-rust@local
 ```
 
 On Wayland, GNOME Shell discovers newly added or updated extensions after logging out and logging back in once. Then enable it with:
 
 ```bash
-gnome-extensions enable pastepaw-rs@local
+gnome-extensions enable pastepaw-rust@local
 ```
 
 ## D-Bus Interface
@@ -35,6 +35,6 @@ Object path: `/org/pastepaw/ShellHelper`
 
 ## Notes
 
-- Verify it is loaded with `gnome-extensions info pastepaw-rs@local`.
+- Verify it is loaded with `gnome-extensions info pastepaw-rust@local`.
 - Inspect logs with `journalctl -f /usr/bin/gnome-shell`.
-- Remove with `gnome-extensions disable pastepaw-rs@local && rm ~/.local/share/gnome-shell/extensions/pastepaw-rs@local`.
+- Remove with `gnome-extensions disable pastepaw-rust@local && rm ~/.local/share/gnome-shell/extensions/pastepaw-rust@local`.

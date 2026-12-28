@@ -2,11 +2,11 @@
 Type=Application
 Name=PastePaw
 Comment=Local clipboard history manager
-Exec=pastepaw-rs
-TryExec=pastepaw-rs
-Icon=pastepaw-rs
+Exec=pastepaw-rust
+TryExec=pastepaw-rust
+Icon=pastepaw-rust
 Terminal=false
 Categories=Utility;
 StartupNotify=false
-StartupWMClass=pastepaw-rs
+StartupWMClass=pastepaw-rust
 NoDisplay=false

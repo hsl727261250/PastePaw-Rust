@@ -321,7 +321,7 @@ fn run_tray(tx: Sender<TrayEvent>) {
             ptr::null(),
         );
         if hwnd.is_null() {
-            eprintln!("pastepaw-rs: failed to create Windows tray message window");
+            eprintln!("pastepaw-rust: failed to create Windows tray message window");
             return;
         }
 

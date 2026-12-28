@@ -13,11 +13,11 @@ fi
 
 if [ "$1" = "configure" ]; then
     cat <<'EOF'
-pastepaw-rs: Installed GNOME Shell bottom-dock helper to:
-  /usr/share/gnome-shell/extensions/pastepaw-rs@local
+pastepaw-rust: Installed GNOME Shell bottom-dock helper to:
+  /usr/share/gnome-shell/extensions/pastepaw-rust@local
 On Wayland, log out and back in once, then run:
-  gnome-extensions enable pastepaw-rs@local
-(If you symlinked a dev copy into ~/.local/share/gnome-shell/extensions/pastepaw-rs@local,
+  gnome-extensions enable pastepaw-rust@local
+(If you symlinked a dev copy into ~/.local/share/gnome-shell/extensions/pastepaw-rust@local,
 it takes precedence over the system-wide copy.)
 EOF
 fi

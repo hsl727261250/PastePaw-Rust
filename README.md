@@ -1,4 +1,4 @@
-# pastepaw-rs
+# PastePaw-Rust
 
 A local clipboard history manager built with **Rust + GPUI**, targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**.
 
@@ -19,7 +19,7 @@ cargo install cargo-deb --locked
 ./scripts/packaging/package-ubuntu.sh
 ```
 
-The generated package in `target/debian/` installs `/usr/bin/pastepaw-rs`, both `.desktop` entries (`pastepaw-rs.desktop` and hidden `pastepaw-rs-settings.desktop`), multi-size `hicolor` icons (`32/64/128/256`), demo preview assets under `/usr/share/pastepaw-rs/assets/demo/`, and the `pastepaw-rs@local` GNOME Shell extension under `/usr/share/gnome-shell/extensions/pastepaw-rs@local/`. Local debug runs via `cargo run` intentionally do not write icons or `.desktop` files into `~/.local/share/`.
+The generated package in `target/debian/` installs `/usr/bin/pastepaw-rust`, both `.desktop` entries (`pastepaw-rust.desktop` and hidden `pastepaw-rust-settings.desktop`), multi-size `hicolor` icons (`32/64/128/256`), demo preview assets under `/usr/share/pastepaw-rust/assets/demo/`, and the `pastepaw-rust@local` GNOME Shell extension under `/usr/share/gnome-shell/extensions/pastepaw-rust@local/`. Local debug runs via `cargo run` intentionally do not write icons or `.desktop` files into `~/.local/share/`.
 
 ### Windows 11 26H2+ (Inno Setup `.exe`)
 
@@ -33,7 +33,7 @@ Install Inno Setup 6 (`winget install JRSoftware.InnoSetup`), then run on Window
 
 ## Ubuntu 26.04+ GNOME Wayland Helper
 
-For local development, symlink [`dependencies/gnome-extension/pastepaw-rs@local/`](dependencies/gnome-extension/pastepaw-rs@local/README.md) into `~/.local/share/gnome-shell/extensions/` so the bottom history panel (`app_id = "pastepaw-rs"`) docks to the bottom edge of the work area at `282px` height. The Settings window uses a distinct `app_id` (`"pastepaw-rs-settings"`) so it opens as a normal centered window.
+For local development, symlink [`dependencies/gnome-extension/pastepaw-rust@local/`](dependencies/gnome-extension/pastepaw-rust@local/README.md) into `~/.local/share/gnome-shell/extensions/` so the bottom history panel (`app_id = "pastepaw-rust"`) docks to the bottom edge of the work area at `282px` height. The Settings window uses a distinct `app_id` (`"pastepaw-rust-settings"`) so it opens as a normal centered window.
 
 ## License & Attribution
 

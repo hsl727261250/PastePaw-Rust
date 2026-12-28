@@ -54,7 +54,7 @@ impl StatusNotifierItem {
 
     #[zbus(property)]
     fn id(&self) -> &'static str {
-        "pastepaw-rs"
+        "pastepaw-rust"
     }
 
     #[zbus(property)]
@@ -416,7 +416,7 @@ pub(super) fn start(tx: Sender<TrayEvent>) {
         .name("pastepaw-tray".into())
         .spawn(move || {
             if let Err(err) = run_tray(tx) {
-                eprintln!("pastepaw-rs: failed to start Linux system tray: {err}");
+                eprintln!("pastepaw-rust: failed to start Linux system tray: {err}");
             }
         });
 }

@@ -6,10 +6,10 @@
 use gpui::{App, QuitMode, WindowHandle, prelude::*};
 use gpui_platform::application;
 
-use pastepaw_rs::ui::history::MainView;
-use pastepaw_rs::ui::settings::SettingsView;
-use pastepaw_rs::ui::tray::{self, TrayEvent};
-use pastepaw_rs::ui::window_shell;
+use pastepaw_rust::ui::history::MainView;
+use pastepaw_rust::ui::settings::SettingsView;
+use pastepaw_rust::ui::tray::{self, TrayEvent};
+use pastepaw_rust::ui::window_shell;
 
 fn main() {
     application()
@@ -47,7 +47,7 @@ fn main() {
                                         history_window = Some(handle);
                                     }
                                     Err(err) => {
-                                        eprintln!("pastepaw-rs: failed to open history panel: {err:#}");
+                                        eprintln!("pastepaw-rust: failed to open history panel: {err:#}");
                                     }
                                 }
                             }
@@ -75,7 +75,7 @@ fn main() {
                                         settings_window = Some(handle);
                                     }
                                     Err(err) => {
-                                        eprintln!("pastepaw-rs: failed to open settings window: {err:#}");
+                                        eprintln!("pastepaw-rust: failed to open settings window: {err:#}");
                                     }
                                 }
                             }

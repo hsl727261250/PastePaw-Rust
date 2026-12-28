@@ -1,4 +1,4 @@
-# Architecture Design: pastepaw-rs (UI Stage)
+# Architecture Design: PastePaw-Rust (UI Stage)
 
 Rewriting `/home/hsl/project/PastePaw` (Tauri 2 + React + Windows-only, GPL-3.0) as a **Rust + GPUI** desktop application (`GPL-3.0-only`) targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**.
 
@@ -25,7 +25,7 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 │   │   ├── demo/                    # Demo screenshots used by preview clip cards
 │   │   └── icons/                   # Full icon set copied from PastePaw (`src-tauri/icons`)
 │   └── gnome-extension/
-│       └── pastepaw-rs@local/       # GNOME Shell 50 bottom-dock helper (matches `app_id = "pastepaw-rs"`)
+│       └── pastepaw-rust@local/     # GNOME Shell 50 bottom-dock helper (matches `app_id = "pastepaw-rust"`)
 ├── docs/
 │   ├── agents/                      # Skill/tracker/domain doc conventions
 │   └── architecture.md              # This document
@@ -34,7 +34,7 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 │       ├── package-ubuntu.sh        # `cargo-deb` packaging entrypoint
 │       ├── package-windows.ps1      # Release build + Inno Setup packaging entrypoint
 │       ├── linux/                   # `.desktop` entries and `postinst`/`postrm` maintainer scripts
-│       └── windows/                 # Inno Setup script (`pastepaw-rs.iss`, admin install)
+│       └── windows/                 # Inno Setup script (`pastepaw-rust.iss`, admin install)
 ├── build.rs                         # Windows-only `winresource` embedding `icon.ico` as resource ID `1`
 ├── LICENSE                          # GNU GPLv3
 ├── README.md                        # Overview, tray behavior, GPLv3 & PastePaw attribution
@@ -48,7 +48,7 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
         │   └── windows.rs           # Win32 `Shell_NotifyIconW` + popup menu + double-click timer
         ├── settings/                # Application configuration window + AI settings context
         │   ├── mod.rs
-        │   ├── settings_view.rs     # Minimal singleton placeholder window (`app_id = "pastepaw-rs-settings"`)
+        │   ├── settings_view.rs     # Minimal singleton placeholder window (`app_id = "pastepaw-rust-settings"`)
         │   └── ai_settings_modal.rs # AI endpoint settings component (moved from history overlays)
         ├── history/                 # Bottom clipboard history panel context
         │   ├── mod.rs
@@ -77,16 +77,16 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 
 ### `src/ui/window_shell/`
 
-| Target | History Panel (`APP_ID = "pastepaw-rs"`) | Settings Window (`SETTINGS_APP_ID = "pastepaw-rs-settings"`) |
+| Target | History Panel (`APP_ID = "pastepaw-rust"`) | Settings Window (`SETTINGS_APP_ID = "pastepaw-rust-settings"`) |
 | --- | --- | --- |
-| Ubuntu 26.04+ GNOME Wayland (`linux.rs` + `linux_shell.rs`) | Client decorations, opaque background, bottom-docked bounds (`layout::PANEL_HEIGHT = 282px`, flush with screen edges and a `1px` top border). Auto-closes via `remove_window()` on deactivation so Dock, Overview, and Alt+Tab stay clean with zero Shell prototype patches. Calls `org.pastepaw.ShellHelper` (`pastepaw-rs@local`) over session D-Bus (`PrepareOpen(pid)` for exact logical work area + PID-based pre-lock before `BEFORE_REDRAW` placement, and `RestoreFocus()` when toggled off from the tray); falls back cleanly when the extension is unavailable. | Client decorations (no server-side titlebar on GNOME Wayland), opaque background, centered `520×360` non-resizable window with a lightweight CSD header bar (top-left app icon, `"PastePaw Settings"` title, draggable title region, and top-right close button); distinct `app_id` prevents `pastepaw-rs@local` from docking it to the bottom edge. |
+| Ubuntu 26.04+ GNOME Wayland (`linux.rs` + `linux_shell.rs`) | Client decorations, opaque background, bottom-docked bounds (`layout::PANEL_HEIGHT = 282px`, flush with screen edges and a `1px` top border). Auto-closes via `remove_window()` on deactivation so Dock, Overview, and Alt+Tab stay clean with zero Shell prototype patches. Calls `org.pastepaw.ShellHelper` (`pastepaw-rust@local`) over session D-Bus (`PrepareOpen(pid)` for exact logical work area + PID-based pre-lock before `BEFORE_REDRAW` placement, and `RestoreFocus()` when toggled off from the tray); falls back cleanly when the extension is unavailable. | Client decorations (no server-side titlebar on GNOME Wayland), opaque background, centered `520×360` non-resizable window with a lightweight CSD header bar (top-left app icon, `"PastePaw Settings"` title, draggable title region, and top-right close button); distinct `app_id` prevents `pastepaw-rust@local` from docking it to the bottom edge. |
 | Windows 11 26H2+ (`windows.rs`) | Native titlebar (uses embedded Win32 icon resource ID `1`), opaque background, centered `1100×282`, panel rendered flush inside the OS frame. Auto-closes on window deactivation. | Native titlebar (uses embedded Win32 icon resource ID `1`), opaque background, centered `520×360` non-resizable window. |
 
 `window_shell/{linux,windows}.rs` remain unconditionally compiled because they depend only on portable GPUI types; Linux-only `zbus` calls live in `window_shell/linux_shell.rs`.
 
 ### Icons & Desktop Integration
 
-- **Linux (Ubuntu 26.04+ GNOME Wayland)**: Mutter/GNOME Shell 50 does not advertise `xdg_toplevel_icon_manager_v1` and GPUI's `WindowOptions.icon` is X11-only. Installed `.deb` packages supply `pastepaw-rs.desktop` (`NoDisplay=false`), `pastepaw-rs-settings.desktop` (`NoDisplay=true`), and `hicolor` PNG icons (`32/64/128/256`, with `256x256` from `128x128@2x.png`) under `/usr/share/`, matching both `app_id` values with zero Shell prototype patches. Local `cargo run` sessions do not write into `~/.local/share/`.
+- **Linux (Ubuntu 26.04+ GNOME Wayland)**: Mutter/GNOME Shell 50 does not advertise `xdg_toplevel_icon_manager_v1` and GPUI's `WindowOptions.icon` is X11-only. Installed `.deb` packages supply `pastepaw-rust.desktop` (`NoDisplay=false`), `pastepaw-rust-settings.desktop` (`NoDisplay=true`), and `hicolor` PNG icons (`32/64/128/256`, with `256x256` from `128x128@2x.png`) under `/usr/share/`, matching both `app_id` values with zero Shell prototype patches. Local `cargo run` sessions do not write into `~/.local/share/`.
 - **Windows 11 26H2+**: GPUI's Windows backend loads `LoadImageW(module, PCWSTR(1), IMAGE_ICON, ...)` for `WNDCLASSW.hIcon`. `build.rs` embeds `dependencies/assets/icons/icon.ico` as resource ID `1` via `winresource`.
 
 ### `src/ui/tray/`

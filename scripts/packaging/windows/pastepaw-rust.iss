@@ -6,7 +6,7 @@
 #endif
 
 #define AppName "PastePaw"
-#define AppExeName "pastepaw-rs.exe"
+#define AppExeName "pastepaw-rust.exe"
 #define AppPublisher "PastePaw Contributors"
 #define AppURL "https://github.com/hsl727261250/PastePaw-Rust"
 
@@ -28,7 +28,7 @@ LicenseFile=..\..\..\LICENSE
 SetupIconFile=..\..\..\dependencies\assets\icons\icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 OutputDir=..\..\..\target\installer
-OutputBaseFilename=pastepaw-rs-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=pastepaw-rust-{#AppVersion}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

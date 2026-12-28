@@ -25,7 +25,7 @@ fn session_connection() -> Option<Connection> {
             Some(conn)
         }
         Err(err) => {
-            eprintln!("pastepaw-rs: failed to connect to session D-Bus: {err}");
+            eprintln!("pastepaw-rust: failed to connect to session D-Bus: {err}");
             None
         }
     }
@@ -37,7 +37,7 @@ fn log_call_error(method: &str, err: &zbus::Error) {
     if msg.contains("ServiceUnknown") || msg.contains("NameHasNoOwner") {
         return;
     }
-    eprintln!("pastepaw-rs: ShellHelper.{method} failed: {err}");
+    eprintln!("pastepaw-rust: ShellHelper.{method} failed: {err}");
 }
 
 /// Pre-register an upcoming history panel window by PID, capture previous focus,
@@ -61,7 +61,7 @@ pub(super) fn prepare_open() -> Option<Bounds<Pixels>> {
     let (x, y, width, height): (i32, i32, i32, i32) = match reply.body().deserialize() {
         Ok(rect) => rect,
         Err(err) => {
-            eprintln!("pastepaw-rs: failed to decode ShellHelper.PrepareOpen reply: {err}");
+            eprintln!("pastepaw-rust: failed to decode ShellHelper.PrepareOpen reply: {err}");
             return None;
         }
     };

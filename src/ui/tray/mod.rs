@@ -65,7 +65,7 @@ pub fn spawn() -> Receiver<TrayEvent> {
     windows::start(tx);
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    compile_error!("pastepaw-rs only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
 
     rx
 }

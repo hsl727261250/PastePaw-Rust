@@ -7,9 +7,9 @@ Push-Location $RepoRoot
 
 try {
     $Metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
-    $Pkg = $Metadata.packages | Where-Object { $_.name -eq "pastepaw-rs" } | Select-Object -First 1
+    $Pkg = $Metadata.packages | Where-Object { $_.name -eq "pastepaw-rust" } | Select-Object -First 1
     if (-not $Pkg) {
-        throw "Could not find package 'pastepaw-rs' in cargo metadata."
+        throw "Could not find package 'pastepaw-rust' in cargo metadata."
     }
     $Version = $Pkg.version
 
@@ -29,9 +29,9 @@ try {
     }
 
     cargo build --release --locked
-    & $IsccPath "/DAppVersion=$Version" "scripts\packaging\windows\pastepaw-rs.iss"
+    & $IsccPath "/DAppVersion=$Version" "scripts\packaging\windows\pastepaw-rust.iss"
 
-    $Installer = Join-Path $RepoRoot "target\installer\pastepaw-rs-$Version-windows-x64-setup.exe"
+    $Installer = Join-Path $RepoRoot "target\installer\pastepaw-rust-$Version-windows-x64-setup.exe"
     Write-Host "Built Windows installer: $Installer"
 } finally {
     Pop-Location

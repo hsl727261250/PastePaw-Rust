@@ -98,7 +98,7 @@ fn resolve_demo_image(filename: &str) -> Option<PathBuf> {
         }
     }
 
-    let system_path = Path::new("/usr/share/pastepaw-rs/assets/demo").join(filename);
+    let system_path = Path::new("/usr/share/pastepaw-rust/assets/demo").join(filename);
     if system_path.is_file() {
         return Some(system_path);
     }
@@ -230,7 +230,7 @@ pub fn demo_clips() -> Vec<DisplayClip> {
             "demo-9",
             "Outlook",
             AppIcon::Mail,
-            "Hi team,\n\nPlease review the latest light-theme UI layout for pastepaw-rs. Horizontal scrolling is enabled.\n\nBest,\nHSL",
+            "Hi team,\n\nPlease review the latest light-theme UI layout for PastePaw-Rust. Horizontal scrolling is enabled.\n\nBest,\nHSL",
             35,
         ),
         image_clip(

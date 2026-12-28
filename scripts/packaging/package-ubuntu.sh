@@ -11,5 +11,5 @@ fi
 
 cargo deb --locked "$@"
 
-deb_path="$(ls -t target/debian/pastepaw-rs_*.deb | head -n 1)"
+deb_path="$(ls -t target/debian/pastepaw-rust_*.deb | head -n 1)"
 echo "Built Debian package: $deb_path"

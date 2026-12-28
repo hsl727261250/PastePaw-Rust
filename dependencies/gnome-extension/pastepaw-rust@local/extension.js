@@ -4,7 +4,7 @@ import Meta from 'gi://Meta';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-const APP_ID = 'pastepaw-rs';
+const APP_ID = 'pastepaw-rust';
 // Matches `src/ui/shared/layout.rs`: PANEL_HEIGHT (282).
 const WINDOW_HEIGHT = 282;
 
@@ -169,7 +169,7 @@ export default class PastePawBottomDockExtension extends Extension {
             null,
             null,
             name => {
-                console.warn(`pastepaw-rs@local: lost D-Bus name ${name}`);
+                console.warn(`pastepaw-rust@local: lost D-Bus name ${name}`);
             },
         );
     }
@@ -278,7 +278,7 @@ export default class PastePawBottomDockExtension extends Extension {
                         false,
                     );
                 } else if (this._pidMatchedWindows.delete(metaWindow) && hasAnyWmClass(metaWindow)) {
-                    // Window turned out not to be the history panel (e.g. `pastepaw-rs-settings`).
+                    // Window turned out not to be the history panel (e.g. `pastepaw-rust-settings`).
                     this._releaseNonHistoryWindow(metaWindow);
                 }
             }),
