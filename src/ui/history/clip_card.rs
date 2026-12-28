@@ -58,7 +58,6 @@ impl<'a> ClipCard<'a> {
                         .items_center()
                         .justify_center()
                         .p(px(6.0))
-                        .rounded_b(px(inner_radius))
                         .child(
                             img(path.clone())
                                 .size_full()
@@ -71,7 +70,6 @@ impl<'a> ClipCard<'a> {
                         .size_full()
                         .items_center()
                         .justify_center()
-                        .rounded_b(px(inner_radius))
                         .text_xs()
                         .text_color(self.theme.text_muted)
                         .child("Image")
@@ -90,8 +88,8 @@ impl<'a> ClipCard<'a> {
                 div()
                     .size_full()
                     .overflow_hidden()
-                    .p(px(10.0))
-                    .rounded_b(px(inner_radius))
+                    .px(px(10.0))
+                    .pt(px(10.0))
                     .font_family("monospace")
                     .text_size(px(12.5))
                     .line_height(px(17.0))
@@ -174,36 +172,41 @@ impl<'a> ClipCard<'a> {
             .child(copy_button);
 
         let body = div()
-            .relative()
+            .flex()
+            .flex_col()
             .flex_1()
             .overflow_hidden()
             .rounded_b(px(inner_radius))
             .bg(self.theme.card_bg)
-            .child(content)
             .child(
                 div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(layout::FOOTER_FADE_HEIGHT))
-                    .rounded_b(px(inner_radius))
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(self.theme.card_fade_top, 0.0),
-                        linear_color_stop(self.theme.card_fade_bottom, 1.0),
-                    )),
+                    .relative()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(content)
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(layout::FOOTER_FADE_HEIGHT))
+                            .bg(linear_gradient(
+                                180.0,
+                                linear_color_stop(self.theme.card_fade_top, 0.0),
+                                linear_color_stop(self.theme.card_fade_bottom, 1.0),
+                            )),
+                    ),
             )
             .child(
                 div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     .px(px(12.0))
                     .py(px(6.0))
+                    .rounded_b(px(inner_radius))
+                    .bg(self.theme.card_bg)
                     .text_size(px(11.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(self.theme.text_subtle)

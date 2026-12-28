@@ -8,7 +8,7 @@ pub const SIDE_PADDING: f32 = 20.0;
 pub const CARD_VERTICAL_PADDING: f32 = 10.0;
 
 pub const CARD_RADIUS: f32 = 16.0;
-pub const FOOTER_FADE_HEIGHT: f32 = 44.0;
+pub const FOOTER_FADE_HEIGHT: f32 = 20.0;
 pub const PREVIEW_CHAR_LIMIT: usize = 300;
 pub const SCROLL_WHEEL_LINE_PX: f32 = 56.0;
 
