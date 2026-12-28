@@ -4,6 +4,8 @@
 //! - Left single-click / Right single-click: open context menu (single left-click waits
 //!   `GetDoubleClickTime()` so double-clicks are not swallowed by the modal menu loop).
 //! - Left double-click: emits `TrayEvent::OpenSettings`.
+//! - Uses a hidden top-level window (not `HWND_MESSAGE`) so broadcast `WM_SETTINGCHANGE`
+//!   notifications refresh the tray icon when the taskbar switches light/dark themes.
 
 use std::cell::RefCell;
 use std::ptr;
@@ -15,16 +17,17 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-    GetSystemMetrics, HICON, HWND_MESSAGE, KillTimer, LR_DEFAULTCOLOR, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SM_CXSMICON, SM_CYSMICON,
-    SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL,
-    WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    GetSystemMetrics, HICON, KillTimer, LR_DEFAULTCOLOR, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow,
+    SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_POPUP,
 };
 
 use super::{
@@ -45,6 +48,7 @@ thread_local! {
 struct TrayState {
     tx: Sender<TrayEvent>,
     hicon: HICON,
+    is_dark: bool,
 }
 
 fn wide_null(s: &str) -> Vec<u16> {
@@ -75,6 +79,68 @@ fn is_dark_taskbar() -> bool {
         data == 0
     } else {
         true
+    }
+}
+
+/// Check whether a `WM_SETTINGCHANGE` `lParam` points to `"ImmersiveColorSet"`.
+unsafe fn is_immersive_color_set(lparam: LPARAM) -> bool {
+    if lparam == 0 {
+        return false;
+    }
+    const TARGET: &str = "ImmersiveColorSet";
+    let ptr = lparam as *const u16;
+    for (idx, expected) in TARGET.bytes().enumerate() {
+        let unit = unsafe { *ptr.add(idx) };
+        if unit == 0 || unit > 0x7f || !(unit as u8).eq_ignore_ascii_case(&expected) {
+            return false;
+        }
+    }
+    unsafe { *ptr.add(TARGET.len()) == 0 }
+}
+
+unsafe fn update_tray_icon_theme(hwnd: HWND) {
+    let next_dark = is_dark_taskbar();
+    let (needs_update, old_hicon) = TRAY_STATE.with(|slot| {
+        let borrow = slot.borrow();
+        let Some(state) = borrow.as_ref() else {
+            return (false, ptr::null_mut());
+        };
+        (state.is_dark != next_dark, state.hicon)
+    });
+    if !needs_update {
+        return;
+    }
+
+    let new_hicon = unsafe { create_tray_icon(tray_icon_png(next_dark)) };
+    if new_hicon.is_null() {
+        return;
+    }
+
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        uFlags: NIF_ICON,
+        hIcon: new_hicon,
+        ..Default::default()
+    };
+    if unsafe { Shell_NotifyIconW(NIM_MODIFY, &mut nid) } == 0 {
+        unsafe {
+            DestroyIcon(new_hicon);
+        }
+        return;
+    }
+
+    TRAY_STATE.with(|slot| {
+        if let Some(state) = slot.borrow_mut().as_mut() {
+            state.hicon = new_hicon;
+            state.is_dark = next_dark;
+        }
+    });
+    if !old_hicon.is_null() {
+        unsafe {
+            DestroyIcon(old_hicon);
+        }
     }
 }
 
@@ -176,6 +242,14 @@ unsafe extern "system" fn wnd_proc(
             }
             0
         }
+        WM_SETTINGCHANGE => {
+            if unsafe { is_immersive_color_set(lparam) } {
+                unsafe {
+                    update_tray_icon_theme(hwnd);
+                }
+            }
+            0
+        }
         WM_TIMER => {
             if wparam == SINGLE_CLICK_TIMER_ID {
                 unsafe {
@@ -236,12 +310,12 @@ fn run_tray(tx: Sender<TrayEvent>) {
             0,
             class_name.as_ptr(),
             class_name.as_ptr(),
+            WS_POPUP,
             0,
             0,
             0,
             0,
-            0,
-            HWND_MESSAGE,
+            ptr::null_mut(),
             ptr::null_mut(),
             hinstance,
             ptr::null(),
@@ -251,9 +325,10 @@ fn run_tray(tx: Sender<TrayEvent>) {
             return;
         }
 
-        let hicon = create_tray_icon(tray_icon_png(is_dark_taskbar()));
+        let is_dark = is_dark_taskbar();
+        let hicon = create_tray_icon(tray_icon_png(is_dark));
         TRAY_STATE.with(|slot| {
-            *slot.borrow_mut() = Some(TrayState { tx, hicon });
+            *slot.borrow_mut() = Some(TrayState { tx, hicon, is_dark });
         });
 
         let mut nid = NOTIFYICONDATAW {

@@ -84,7 +84,7 @@ pub fn demo_folders(total_count: usize) -> Vec<FolderPill> {
 }
 
 fn resolve_demo_image(filename: &str) -> Option<PathBuf> {
-    let relative = Path::new("assets/demo").join(filename);
+    let relative = Path::new("dependencies/assets/demo").join(filename);
     if relative.is_file() {
         return Some(relative);
     }
@@ -98,8 +98,13 @@ fn resolve_demo_image(filename: &str) -> Option<PathBuf> {
         }
     }
 
+    let system_path = Path::new("/usr/share/pastepaw-rs/assets/demo").join(filename);
+    if system_path.is_file() {
+        return Some(system_path);
+    }
+
     let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("assets/demo")
+        .join("dependencies/assets/demo")
         .join(filename);
     if manifest_path.is_file() {
         return Some(manifest_path);

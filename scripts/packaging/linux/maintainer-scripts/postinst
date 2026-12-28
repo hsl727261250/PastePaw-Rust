@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+
+#DEBHELPER#
+
+if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d /usr/share/icons/hicolor ]; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+
+if command -v update-desktop-database >/dev/null 2>&1 && [ -d /usr/share/applications ]; then
+    update-desktop-database -q /usr/share/applications || true
+fi
+
+if [ "$1" = "configure" ]; then
+    cat <<'EOF'
+pastepaw-rs: Installed GNOME Shell bottom-dock helper to:
+  /usr/share/gnome-shell/extensions/pastepaw-rs@local
+On Wayland, log out and back in once, then run:
+  gnome-extensions enable pastepaw-rs@local
+(If you symlinked a dev copy into ~/.local/share/gnome-shell/extensions/pastepaw-rs@local,
+it takes precedence over the system-wide copy.)
+EOF
+fi

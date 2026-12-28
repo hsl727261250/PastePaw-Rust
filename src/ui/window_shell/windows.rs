@@ -1,9 +1,11 @@
+use std::sync::Arc;
+
 use gpui::{
-    App, Bounds, Div, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions,
-    div, prelude::*, px, size,
+    App, Bounds, Div, Image, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowOptions, div, prelude::*, px, size,
 };
 
-use super::{APP_ID, SETTINGS_APP_ID};
+use super::{APP_ID, SETTINGS_APP_ID, SETTINGS_TITLE};
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
 
@@ -38,7 +40,7 @@ pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("PastePaw Settings".into()),
+            title: Some(SETTINGS_TITLE.into()),
             ..Default::default()
         }),
         window_background: WindowBackgroundAppearance::Opaque,
@@ -53,7 +55,7 @@ pub(super) fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
     div().size_full().bg(theme.background).child(panel)
 }
 
-/// Windows 11 26H2+ already renders a native titlebar with a close button.
-pub(super) fn frame_settings(content: Div, _theme: ThemeTokens) -> Div {
+/// Windows 11 26H2+ already renders a native titlebar with the executable's icon and close button.
+pub(super) fn frame_settings(content: Div, _app_icon: Arc<Image>, _theme: ThemeTokens) -> Div {
     content
 }

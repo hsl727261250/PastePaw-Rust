@@ -16,7 +16,9 @@ mod linux_shell;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod windows;
 
-use gpui::{App, Div, WindowOptions};
+use std::sync::Arc;
+
+use gpui::{App, Div, Image, WindowOptions};
 
 use crate::ui::shared::theme::ThemeTokens;
 
@@ -25,6 +27,9 @@ pub const APP_ID: &str = "pastepaw-rs";
 
 /// Distinct identifier for the Settings window so the GNOME bottom-dock extension does not hijack it.
 pub const SETTINGS_APP_ID: &str = "pastepaw-rs-settings";
+
+/// Display title shared by the Settings window header and native titlebar.
+pub(super) const SETTINGS_TITLE: &str = "PastePaw Settings";
 
 /// Build the target platform's GPUI `WindowOptions` for the bottom history panel.
 pub fn window_options(cx: &App) -> WindowOptions {
@@ -90,15 +95,15 @@ pub fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
 }
 
 /// Wrap the platform-agnostic Settings view with target-specific window chrome.
-pub fn frame_settings(content: Div, theme: ThemeTokens) -> Div {
+pub fn frame_settings(content: Div, app_icon: Arc<Image>, theme: ThemeTokens) -> Div {
     #[cfg(target_os = "linux")]
     {
-        linux::frame_settings(content, theme)
+        linux::frame_settings(content, app_icon, theme)
     }
 
     #[cfg(target_os = "windows")]
     {
-        windows::frame_settings(content, theme)
+        windows::frame_settings(content, app_icon, theme)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]

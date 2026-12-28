@@ -3,6 +3,10 @@ name = "pastepaw-rs"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
+authors = ["husileng <727261250@qq.com>"]
+description = "A local clipboard history manager built with Rust and GPUI"
+repository = "https://github.com/hsl727261250/PastePaw-Rust"
+readme = "README.md"
 
 [dependencies]
 async-channel = "2.5.0"
@@ -25,3 +29,31 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winresource = "0.1.34"
+
+[package.metadata.deb]
+maintainer = "husileng <727261250@qq.com>"
+copyright = "2026, husileng"
+license-file = ["LICENSE", "0"]
+depends = "$auto"
+section = "utils"
+priority = "optional"
+extended-description = """\
+PastePaw is a local-first clipboard history manager built with Rust and GPUI. \
+This package installs the desktop binary, application icons, desktop entries, \
+demo preview assets, and the GNOME Shell bottom-dock helper extension."""
+maintainer-scripts = "scripts/packaging/linux/maintainer-scripts"
+assets = [
+    ["target/release/pastepaw-rs", "usr/bin/pastepaw-rs", "755"],
+    ["scripts/packaging/linux/pastepaw-rs.desktop", "usr/share/applications/pastepaw-rs.desktop", "644"],
+    ["scripts/packaging/linux/pastepaw-rs-settings.desktop", "usr/share/applications/pastepaw-rs-settings.desktop", "644"],
+    ["dependencies/assets/icons/32x32.png", "usr/share/icons/hicolor/32x32/apps/pastepaw-rs.png", "644"],
+    ["dependencies/assets/icons/64x64.png", "usr/share/icons/hicolor/64x64/apps/pastepaw-rs.png", "644"],
+    ["dependencies/assets/icons/128x128.png", "usr/share/icons/hicolor/128x128/apps/pastepaw-rs.png", "644"],
+    ["dependencies/assets/icons/128x128@2x.png", "usr/share/icons/hicolor/256x256/apps/pastepaw-rs.png", "644"],
+    ["dependencies/gnome-extension/pastepaw-rs@local/*", "usr/share/gnome-shell/extensions/pastepaw-rs@local/", "644"],
+    ["dependencies/assets/demo/*", "usr/share/pastepaw-rs/assets/demo/", "644"],
+    ["README.md", "usr/share/doc/pastepaw-rs/README.md", "644"],
+]

@@ -1,9 +1,12 @@
+use std::sync::Arc;
+
 use gpui::{
-    App, Bounds, Div, Hsla, Pixels, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowOptions, div, point, prelude::*, px, size, svg,
+    App, Bounds, Div, FontWeight, Hsla, Image, MouseButton, ObjectFit, Pixels, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions, div, img, point,
+    prelude::*, px, size, svg,
 };
 
-use super::{APP_ID, SETTINGS_APP_ID};
+use super::{APP_ID, SETTINGS_APP_ID, SETTINGS_TITLE};
 use crate::ui::shared::icons;
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
@@ -54,9 +57,10 @@ pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("PastePaw Settings".into()),
+            title: Some(SETTINGS_TITLE.into()),
             ..Default::default()
         }),
+        window_decorations: Some(WindowDecorations::Client),
         window_background: WindowBackgroundAppearance::Opaque,
         is_resizable: false,
         app_id: Some(SETTINGS_APP_ID.into()),
@@ -69,20 +73,19 @@ pub(super) fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
     panel.border_t_1().border_color(theme.panel_border)
 }
 
-/// Ubuntu 26.04+ GNOME Wayland lacks server-side decorations, so add an in-window close button.
-pub(super) fn frame_settings(content: Div, theme: ThemeTokens) -> Div {
+/// Ubuntu 26.04+ GNOME Wayland lacks server-side decorations, so add a lightweight
+/// client-side header bar with the app icon, title, drag region, and close button.
+pub(super) fn frame_settings(content: Div, app_icon: Arc<Image>, theme: ThemeTokens) -> Div {
     let hover_bg: Hsla = theme.border.into();
     let active_bg: Hsla = theme.text_muted.into();
     let close_button = div()
         .id("settings-close-btn")
-        .absolute()
-        .top(px(12.0))
-        .right(px(12.0))
         .flex()
+        .flex_shrink_0()
         .items_center()
         .justify_center()
-        .w(px(30.0))
-        .h(px(30.0))
+        .w(px(28.0))
+        .h(px(28.0))
         .rounded_md()
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg))
@@ -91,13 +94,55 @@ pub(super) fn frame_settings(content: Div, theme: ThemeTokens) -> Div {
         .child(
             svg()
                 .data(icons::CLOSE)
-                .size(px(16.0))
+                .size(px(15.0))
                 .text_color(theme.text_muted),
         );
 
+    let title_drag_area = div()
+        .id("settings-titlebar-drag")
+        .flex()
+        .flex_1()
+        .h_full()
+        .items_center()
+        .gap(px(8.0))
+        .on_mouse_down(MouseButton::Left, |_, window, _| {
+            window.start_window_move();
+        })
+        .child(
+            img(app_icon)
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(4.0))
+                .object_fit(ObjectFit::Contain),
+        )
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_primary)
+                .child(SETTINGS_TITLE),
+        );
+
+    let header = div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_between()
+        .h(px(40.0))
+        .pl(px(12.0))
+        .pr(px(6.0))
+        .bg(theme.surface)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(title_drag_area)
+        .child(close_button);
+
     div()
-        .relative()
+        .flex()
+        .flex_col()
         .size_full()
-        .child(content)
-        .child(close_button)
+        .overflow_hidden()
+        .bg(theme.background)
+        .child(header)
+        .child(div().flex_1().w_full().overflow_hidden().child(content))
 }

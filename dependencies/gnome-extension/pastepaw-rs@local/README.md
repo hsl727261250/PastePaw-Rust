@@ -15,7 +15,7 @@ Because the history panel is closed via `window.remove_window()` on blur/toggle,
 Symlink this directory into GNOME Shell's user extensions directory:
 
 ```bash
-ln -sfn /home/hsl/project/pastepaw-rs/contrib/gnome-extension/pastepaw-rs@local \
+ln -sfn /home/hsl/project/pastepaw-rs/dependencies/gnome-extension/pastepaw-rs@local \
   ~/.local/share/gnome-shell/extensions/pastepaw-rs@local
 ```
 

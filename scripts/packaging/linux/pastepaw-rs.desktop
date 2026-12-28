@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PastePaw
+Comment=Local clipboard history manager
+Exec=pastepaw-rs
+TryExec=pastepaw-rs
+Icon=pastepaw-rs
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+StartupWMClass=pastepaw-rs
+NoDisplay=false

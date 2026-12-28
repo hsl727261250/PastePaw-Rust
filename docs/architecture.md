@@ -20,14 +20,22 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 ## 3. Repository Layout
 
 ```text
-├── assets/
-│   ├── demo/                        # Demo screenshots used by preview clip cards
-│   └── icons/                       # Full icon set copied from PastePaw (`src-tauri/icons`)
-├── contrib/gnome-extension/
-│   └── pastepaw-rs@local/           # GNOME Shell 50 bottom-dock helper (matches `app_id = "pastepaw-rs"`)
+├── dependencies/
+│   ├── assets/
+│   │   ├── demo/                    # Demo screenshots used by preview clip cards
+│   │   └── icons/                   # Full icon set copied from PastePaw (`src-tauri/icons`)
+│   └── gnome-extension/
+│       └── pastepaw-rs@local/       # GNOME Shell 50 bottom-dock helper (matches `app_id = "pastepaw-rs"`)
 ├── docs/
 │   ├── agents/                      # Skill/tracker/domain doc conventions
 │   └── architecture.md              # This document
+├── scripts/
+│   └── packaging/
+│       ├── package-ubuntu.sh        # `cargo-deb` packaging entrypoint
+│       ├── package-windows.ps1      # Release build + Inno Setup packaging entrypoint
+│       ├── linux/                   # `.desktop` entries and `postinst`/`postrm` maintainer scripts
+│       └── windows/                 # Inno Setup script (`pastepaw-rs.iss`, admin install)
+├── build.rs                         # Windows-only `winresource` embedding `icon.ico` as resource ID `1`
 ├── LICENSE                          # GNU GPLv3
 ├── README.md                        # Overview, tray behavior, GPLv3 & PastePaw attribution
 └── src/
@@ -57,10 +65,10 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
         │   ├── mod.rs
         │   ├── theme.rs             # ThemeTokens and color helpers
         │   ├── layout.rs            # Panel, card, and settings window metrics
-        │   └── icons.rs             # Inline SVGs and embedded PNG bytes from `assets/icons/`
+        │   └── icons.rs             # Inline SVGs and embedded PNG bytes from `dependencies/assets/icons/`
         └── window_shell/            # Cross-platform GPUI window-shell seam
             ├── mod.rs               # APP_ID, SETTINGS_APP_ID, window_options, restore_focus, settings_window_options, frame_panel, frame_settings
-            ├── linux.rs             # Bottom-dock opaque history panel & centered opaque settings window with close button
+            ├── linux.rs             # Bottom-dock opaque history panel & centered settings window with CSD header bar
             ├── linux_shell.rs       # `#[cfg(target_os = "linux")]` blocking `zbus` client for `org.pastepaw.ShellHelper`
             └── windows.rs           # Native framed history panel & centered opaque settings window
 ```
@@ -71,10 +79,15 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 
 | Target | History Panel (`APP_ID = "pastepaw-rs"`) | Settings Window (`SETTINGS_APP_ID = "pastepaw-rs-settings"`) |
 | --- | --- | --- |
-| Ubuntu 26.04+ GNOME Wayland (`linux.rs` + `linux_shell.rs`) | Client decorations, opaque background, bottom-docked bounds (`layout::PANEL_HEIGHT = 282px`, flush with screen edges and a `1px` top border). Auto-closes via `remove_window()` on deactivation so Dock, Overview, and Alt+Tab stay clean with zero Shell prototype patches. Calls `org.pastepaw.ShellHelper` (`pastepaw-rs@local`) over session D-Bus (`PrepareOpen(pid)` for exact logical work area + PID-based pre-lock before `BEFORE_REDRAW` placement, and `RestoreFocus()` when toggled off from the tray); falls back cleanly when the extension is unavailable. | Client decorations (no server-side titlebar on GNOME Wayland), opaque background, centered `520×360` non-resizable window with an in-window top-right close button; distinct `app_id` prevents `pastepaw-rs@local` from docking it to the bottom edge. |
-| Windows 11 26H2+ (`windows.rs`) | Native titlebar, opaque background, centered `1100×282`, panel rendered flush inside the OS frame. Auto-closes on window deactivation. | Native titlebar, opaque background, centered `520×360` non-resizable window. |
+| Ubuntu 26.04+ GNOME Wayland (`linux.rs` + `linux_shell.rs`) | Client decorations, opaque background, bottom-docked bounds (`layout::PANEL_HEIGHT = 282px`, flush with screen edges and a `1px` top border). Auto-closes via `remove_window()` on deactivation so Dock, Overview, and Alt+Tab stay clean with zero Shell prototype patches. Calls `org.pastepaw.ShellHelper` (`pastepaw-rs@local`) over session D-Bus (`PrepareOpen(pid)` for exact logical work area + PID-based pre-lock before `BEFORE_REDRAW` placement, and `RestoreFocus()` when toggled off from the tray); falls back cleanly when the extension is unavailable. | Client decorations (no server-side titlebar on GNOME Wayland), opaque background, centered `520×360` non-resizable window with a lightweight CSD header bar (top-left app icon, `"PastePaw Settings"` title, draggable title region, and top-right close button); distinct `app_id` prevents `pastepaw-rs@local` from docking it to the bottom edge. |
+| Windows 11 26H2+ (`windows.rs`) | Native titlebar (uses embedded Win32 icon resource ID `1`), opaque background, centered `1100×282`, panel rendered flush inside the OS frame. Auto-closes on window deactivation. | Native titlebar (uses embedded Win32 icon resource ID `1`), opaque background, centered `520×360` non-resizable window. |
 
 `window_shell/{linux,windows}.rs` remain unconditionally compiled because they depend only on portable GPUI types; Linux-only `zbus` calls live in `window_shell/linux_shell.rs`.
+
+### Icons & Desktop Integration
+
+- **Linux (Ubuntu 26.04+ GNOME Wayland)**: Mutter/GNOME Shell 50 does not advertise `xdg_toplevel_icon_manager_v1` and GPUI's `WindowOptions.icon` is X11-only. Installed `.deb` packages supply `pastepaw-rs.desktop` (`NoDisplay=false`), `pastepaw-rs-settings.desktop` (`NoDisplay=true`), and `hicolor` PNG icons (`32/64/128/256`, with `256x256` from `128x128@2x.png`) under `/usr/share/`, matching both `app_id` values with zero Shell prototype patches. Local `cargo run` sessions do not write into `~/.local/share/`.
+- **Windows 11 26H2+**: GPUI's Windows backend loads `LoadImageW(module, PCWSTR(1), IMAGE_ICON, ...)` for `WNDCLASSW.hIcon`. `build.rs` embeds `dependencies/assets/icons/icon.ico` as resource ID `1` via `winresource`.
 
 ### `src/ui/tray/`
 
@@ -86,7 +99,7 @@ Both platforms expose the same interaction contract:
 | Target | Module | Implementation |
 | --- | --- | --- |
 | Ubuntu 26.04+ GNOME Wayland | `src/ui/tray/linux.rs` | Pure-Rust `zbus` `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` + `png` ARGB32 pixmap decoding + `org.freedesktop.portal.Settings` color-scheme read/watch (zero GTK/libayatana C dependencies). |
-| Windows 11 26H2+ | `src/ui/tray/windows.rs` | Direct Win32 `Shell_NotifyIconW` on a hidden message window, `GetDoubleClickTime()` timer to separate left single-click menu from double-click, `CreateIconFromResourceEx` PNG icons, and `SystemUsesLightTheme` registry read. |
+| Windows 11 26H2+ | `src/ui/tray/windows.rs` | Direct Win32 `Shell_NotifyIconW` on a hidden top-level `WS_POPUP` window (receives broadcast `WM_SETTINGCHANGE` `"ImmersiveColorSet"` for live taskbar theme icon refresh via `NIM_MODIFY`), `GetDoubleClickTime()` timer to separate left single-click menu from double-click, `CreateIconFromResourceEx` PNG icons, and `SystemUsesLightTheme` registry read. |
 
 ## 5. Deferred Core Work
 

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PastePaw Settings
+Comment=Configure PastePaw clipboard history manager
+Exec=pastepaw-rs
+TryExec=pastepaw-rs
+Icon=pastepaw-rs
+Terminal=false
+Categories=Settings;
+StartupNotify=false
+StartupWMClass=pastepaw-rs-settings
+NoDisplay=true
