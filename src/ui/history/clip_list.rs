@@ -1,6 +1,8 @@
 use gpui::{AnyElement, ScrollHandle, div, prelude::*, px};
 
-use crate::ui::history::clip_card::{ClipCard, ClipContextMenuCallback, ClipHoverCallback};
+use crate::ui::history::clip_card::{
+    ClipCard, ClipClickCallback, ClipContextMenuCallback, ClipCopyCallback, ClipHoverCallback,
+};
 use crate::ui::history::demo::{ClipId, DisplayClip};
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
@@ -10,7 +12,10 @@ pub struct ClipList<'a> {
     pub clips: &'a [DisplayClip],
     pub selected_clip_id: Option<&'a ClipId>,
     pub hovered_clip_id: Option<&'a ClipId>,
+    pub copied_clip_id: Option<&'a ClipId>,
     pub on_hover: ClipHoverCallback,
+    pub on_click: ClipClickCallback,
+    pub on_copy: ClipCopyCallback,
     pub on_context_menu: ClipContextMenuCallback,
     pub is_loading: bool,
     pub scroll_handle: &'a ScrollHandle,
@@ -70,13 +75,17 @@ impl<'a> ClipList<'a> {
         for (index, clip) in self.clips.iter().enumerate() {
             let is_selected = self.selected_clip_id == Some(&clip.summary.id);
             let is_hovered = self.hovered_clip_id == Some(&clip.summary.id);
+            let is_copied = self.copied_clip_id == Some(&clip.summary.id);
             row = row.child(
                 ClipCard {
                     index,
                     clip,
                     is_selected,
                     is_hovered,
+                    is_copied,
                     on_hover: self.on_hover.clone(),
+                    on_click: self.on_click.clone(),
+                    on_copy: self.on_copy.clone(),
                     on_context_menu: self.on_context_menu.clone(),
                     theme: self.theme,
                 }

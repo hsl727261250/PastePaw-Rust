@@ -6,7 +6,8 @@ Rewriting `/home/hsl/project/PastePaw` (Tauri 2 + React + Windows-only, GPL-3.0)
 
 The project is currently focused solely on completing the **GPUI UI layer** and desktop shell interactions using local demo data:
 - Core modules (`src/app/`, `src/domain/`, `src/infra/`, `src/platform/`) are removed for now.
-- Storage, clipboard capture, deduplication, auto-paste, and AI requests are deferred until the UI is finished.
+- Storage, clipboard capture, deduplication, and AI requests are deferred until the UI is finished.
+- Clip cards support **Copy** (context menu or header copy icon, keeping the panel open with a brief checkmark indicator) via GPUI's `write_to_clipboard`, **Left-Click / Enter** auto-paste (writes clipboard, closes panel, calls `window_shell::restore_focus()`, and injects `Shift+Insert` via `src/ui/paste/`), and **Left / Right** arrow navigation with automatic horizontal scrolling.
 - Global `Win+V` / `Super+V` hotkey interception is active on startup (zero extra configuration) via `src/ui/hotkey/` and can be re-run from the tray menu's **Repair Hotkey** item.
 - The app runs with `QuitMode::Explicit`: launching enters the system tray without opening any window, closing a window does not terminate the process, and only **Quit** in the tray menu exits.
 
@@ -15,7 +16,7 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 1. **Exact target platforms only**: Support strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**. Keep code targeted to these two environments without legacy OS, X11, or fallback compatibility layers; fail compilation on unsupported targets.
 2. **Zero extra configuration**: Minimize user-facing knobs and avoid speculative policy or settings structs. Each platform uses its own fixed defaults or computed behavior directly.
 3. **UI-first, domain-partitioned layout**: Organize `src/ui/` by DDD bounded contexts (`tray/`, `hotkey/`, `settings/`, `history/`, `ai/`, `shared/`), keeping files flat inside each context rather than creating empty sublayers.
-4. **Minimal platform seams**: Keep `src/ui/{history,settings,ai,shared}/` platform-agnostic and free of `#[cfg(target_os = ...)]`. Isolate window creation and outer framing in `src/ui/window_shell/`, OS-native tray backends in `src/ui/tray/{linux,windows}.rs`, and global `Win+V` / `Super+V` hotkey backends in `src/ui/hotkey/{linux,windows}.rs`.
+4. **Minimal platform seams**: Keep `src/ui/{history,settings,ai,shared}/` platform-agnostic and free of `#[cfg(target_os = ...)]`. Isolate window creation and outer framing in `src/ui/window_shell/`, OS-native tray backends in `src/ui/tray/{linux,windows}.rs`, global `Win+V` / `Super+V` hotkey backends in `src/ui/hotkey/{linux,windows}.rs`, and `Shift+Insert` paste injection backends in `src/ui/paste/{linux,windows}.rs`.
 5. **Minimum complexity**: Add a seam only where Windows and Ubuntu GNOME Wayland actually diverge; prefer direct platform implementations and element composition over wrapper traits or duplicated views.
 
 ## 3. Repository Layout
@@ -51,6 +52,10 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
         │   ├── mod.rs               # HotkeyEvent, HotkeyHandle (`repair`/`release`), `spawn()`
         │   ├── linux.rs             # `zbus` client for `ShellHelper.{AcquireHotkey,ReleaseHotkey,HotkeyActivated}`
         │   └── windows.rs           # `RegisterHotKey(MOD_WIN | MOD_NOREPEAT, 'V')` + registry/Explorer repair flow
+        ├── paste/                   # `Shift+Insert` paste injection context
+        │   ├── mod.rs               # `send_paste()`
+        │   ├── linux.rs             # `zbus` client for `ShellHelper.SendPaste` (Clutter virtual keyboard)
+        │   └── windows.rs           # Win32 `SendInput` (`VK_SHIFT` + extended `VK_INSERT`) after focus leaves process
         ├── settings/                # Application configuration window + AI settings context
         │   ├── mod.rs
         │   ├── settings_view.rs     # Minimal singleton placeholder window (`app_id = "pastepaw-rust-settings"`)
@@ -119,10 +124,16 @@ Both platforms start intercepting `Win+V` / `Super+V` automatically on launch an
 | Ubuntu 26.04+ GNOME Wayland | `src/ui/hotkey/linux.rs` + `pastepaw-rust@local` | Calls `org.pastepaw.ShellHelper.AcquireHotkey()` over session D-Bus; extension removes `<Super>v` from `org.gnome.shell.keybindings` `toggle-message-tray` (keeping `<Super>m`), grabs `<Super>v` in `Shell.ActionMode.NORMAL`, emits `HotkeyActivated`, and restores original bindings on `ReleaseHotkey`, caller D-Bus disconnect, or `disable()` (e.g. lock screen). Quietly waits and re-acquires when the extension appears/restarts. |
 | Windows 11 26H2+ | `src/ui/hotkey/windows.rs` | Dedicated message-only window thread calling `RegisterHotKey(MOD_WIN \| MOD_NOREPEAT, 'V')`. If occupied, ensures `DisabledHotkeys` contains `V` and `EnableClipboardHistory = 0`, confirms before restarting `explorer.exe`, and warns once if another program still holds `Win+V`. Uninstaller (`pastepaw-rust.iss`) removes `V` from `DisabledHotkeys` and restores `EnableClipboardHistory = 1`. |
 
+### `src/ui/paste/`
+
+| Target | Module | Implementation |
+| --- | --- | --- |
+| Ubuntu 26.04+ GNOME Wayland | `src/ui/paste/linux.rs` + `pastepaw-rust@local` | Calls `org.pastepaw.ShellHelper.SendPaste()` over session D-Bus on a background thread; the extension schedules `Clutter.VirtualInputDevice` (`Shift_L` + `Insert`) after a short delay. Degrades quietly when the extension is absent. |
+| Windows 11 26H2+ | `src/ui/paste/windows.rs` | Spawns a background thread that polls `GetForegroundWindow()` until focus leaves the PastePaw process, waits briefly for the input queue to settle, and injects `VK_SHIFT` + extended `VK_INSERT` via `SendInput`. |
+
 ## 5. Deferred Core Work
 
 - Clipboard capture & deduplication (`ContentHash`, `Self-Paste`)
 - SQLite metadata storage & on-disk PNG storage
-- Foreground focus restoration after auto-paste and paste injection (`Shift+Insert` / `Ctrl+V`)
 - OpenAI-compatible AI client & settings persistence
 - Future platform adapters under `src/platform/{linux,windows}/` kept separate from `gpui`

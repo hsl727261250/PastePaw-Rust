@@ -1,8 +1,9 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
-    Context, FocusHandle, KeyDownEvent, Pixels, Point, ScrollEvent, ScrollHandle, Subscription,
-    Window, div, point, prelude::*, px,
+    ClipboardItem, Context, FocusHandle, Image, ImageFormat, KeyDownEvent, Pixels, Point,
+    ScrollEvent, ScrollHandle, Subscription, Window, div, point, prelude::*, px,
 };
 
 use crate::ui::ai::AiPanel;
@@ -12,9 +13,55 @@ use crate::ui::history::context_menu::{
 };
 use crate::ui::history::control_bar::{ControlBar, ControlHoverTarget};
 use crate::ui::history::demo::{self, ClipId, ClipKind, DisplayClip, FolderPill};
+use crate::ui::paste;
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
 use crate::ui::window_shell;
+
+const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(1);
+
+fn clip_to_clipboard_item(clip: &DisplayClip) -> Option<ClipboardItem> {
+    match clip.summary.kind {
+        ClipKind::Text => Some(ClipboardItem::new_string(clip.summary.preview.clone())),
+        ClipKind::Image => {
+            let Some(path) = &clip.image_file else {
+                eprintln!(
+                    "pastepaw-rust: cannot copy image clip {} without image file",
+                    clip.summary.id.0
+                );
+                return None;
+            };
+            match std::fs::read(path) {
+                Ok(bytes) => {
+                    let image = Image::from_bytes(ImageFormat::Png, bytes);
+                    Some(ClipboardItem::new_image(&image))
+                }
+                Err(err) => {
+                    eprintln!(
+                        "pastepaw-rust: failed to read image clip {} at {}: {err}",
+                        clip.summary.id.0,
+                        path.display()
+                    );
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// Compute the next selected clip index when moving left/right without wrapping.
+fn clamped_selection_index(current: Option<usize>, delta: isize, len: usize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let last = len - 1;
+    let next = match current {
+        Some(idx) => (idx as isize + delta).clamp(0, last as isize) as usize,
+        None if delta >= 0 => 0,
+        None => last,
+    };
+    Some(next)
+}
 
 /// Tracks which interactive item currently holds pointer hover focus.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +90,8 @@ pub struct MainView {
     pub selected_folder: Option<&'static str>,
     pub selected_clip_id: Option<ClipId>,
     pub hovered_target: Option<HoveredTarget>,
+    pub copied_clip_id: Option<ClipId>,
+    copied_feedback_generation: u64,
     pub context_menu: Option<ClipContextMenuState>,
     pub is_loading: bool,
     pub overlay: ActiveOverlay,
@@ -78,6 +127,8 @@ impl MainView {
             selected_folder: None,
             selected_clip_id,
             hovered_target: None,
+            copied_clip_id: None,
+            copied_feedback_generation: 0,
             context_menu: None,
             is_loading: false,
             overlay: ActiveOverlay::None,
@@ -131,18 +182,133 @@ impl MainView {
         }
     }
 
+    fn copy_clip_to_clipboard(&self, clip_id: &ClipId, cx: &mut Context<Self>) -> bool {
+        let Some(clip) = self.clips.iter().find(|c| &c.summary.id == clip_id) else {
+            return false;
+        };
+        let Some(item) = clip_to_clipboard_item(clip) else {
+            return false;
+        };
+        cx.write_to_clipboard(item);
+        true
+    }
+
+    fn show_copy_feedback(&mut self, clip_id: ClipId, cx: &mut Context<Self>) {
+        self.copied_feedback_generation = self.copied_feedback_generation.wrapping_add(1);
+        let generation = self.copied_feedback_generation;
+        self.copied_clip_id = Some(clip_id);
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(COPY_FEEDBACK_DURATION)
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.copied_feedback_generation == generation {
+                    view.copied_clip_id = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn copy_clip_with_feedback(&mut self, clip_id: ClipId, cx: &mut Context<Self>) {
+        if self.copy_clip_to_clipboard(&clip_id, cx) {
+            self.show_copy_feedback(clip_id, cx);
+        }
+    }
+
+    fn paste_clip(&mut self, clip_id: &ClipId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.copy_clip_to_clipboard(clip_id, cx) {
+            return;
+        }
+        self.selected_clip_id = Some(clip_id.clone());
+        self.context_menu = None;
+        self.was_active = false;
+        window.remove_window();
+        window_shell::restore_focus();
+        paste::send_paste();
+    }
+
+    fn handle_clip_click(
+        &mut self,
+        clip_id: ClipId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.context_menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        self.paste_clip(&clip_id, window, cx);
+    }
+
+    fn scroll_clip_into_view(&self, index: usize) {
+        let max_x = self.scroll_handle.max_offset().x;
+        if max_x <= px(0.0) {
+            return;
+        }
+        let Some(item_bounds) = self.scroll_handle.bounds_for_item(index) else {
+            self.scroll_handle.scroll_to_item(index);
+            return;
+        };
+        let view_bounds = self.scroll_handle.bounds();
+        let pad = px(layout::SIDE_PADDING);
+        let current = self.scroll_handle.offset();
+        let screen_left = item_bounds.left() + current.x;
+        let screen_right = item_bounds.right() + current.x;
+        let next_x = if screen_left < view_bounds.left() + pad {
+            current.x + (view_bounds.left() + pad - screen_left)
+        } else if screen_right > view_bounds.right() - pad {
+            current.x - (screen_right - (view_bounds.right() - pad))
+        } else {
+            current.x
+        }
+        .clamp(-max_x, px(0.0));
+        if next_x != current.x {
+            self.scroll_handle.set_offset(point(next_x, current.y));
+        }
+    }
+
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let current = self.selected_clip_id.as_ref().and_then(|selected| {
+            self.clips
+                .iter()
+                .position(|clip| &clip.summary.id == selected)
+        });
+        let Some(next_index) = clamped_selection_index(current, delta, self.clips.len()) else {
+            return;
+        };
+        let next_id = self.clips[next_index].summary.id.clone();
+        if self.selected_clip_id.as_ref() != Some(&next_id) {
+            self.selected_clip_id = Some(next_id);
+            self.scroll_clip_into_view(next_index);
+            cx.notify();
+        } else {
+            self.scroll_clip_into_view(next_index);
+        }
+    }
+
     fn handle_menu_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {
         let Some(menu) = self.context_menu.take() else {
             return;
         };
 
-        if let MenuAction::AiAnalyze(preset) = action {
-            self.overlay = ActiveOverlay::AskAi {
-                clip_id: menu.clip_id,
-                prompt: preset.prompt().to_string(),
-                answer: None,
-                is_loading: false,
-            };
+        match action {
+            MenuAction::Copy => {
+                self.copy_clip_with_feedback(menu.clip_id, cx);
+                return;
+            }
+            MenuAction::AiAnalyze(preset) => {
+                self.overlay = ActiveOverlay::AskAi {
+                    clip_id: menu.clip_id,
+                    prompt: preset.prompt().to_string(),
+                    answer: None,
+                    is_loading: false,
+                };
+            }
+            MenuAction::Edit | MenuAction::Pin | MenuAction::Delete => {}
         }
 
         cx.notify();
@@ -158,20 +324,44 @@ impl MainView {
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.key != "escape" {
-            return;
-        }
-
-        if self.context_menu.take().is_some() {
-            cx.stop_propagation();
-            cx.notify();
-        } else if !matches!(self.overlay, ActiveOverlay::None) {
-            self.overlay = ActiveOverlay::None;
-            cx.stop_propagation();
-            cx.notify();
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                if self.context_menu.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if !matches!(self.overlay, ActiveOverlay::None) {
+                    self.overlay = ActiveOverlay::None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }
+            "left" => {
+                if self.context_menu.is_some() || !matches!(self.overlay, ActiveOverlay::None) {
+                    return;
+                }
+                self.move_selection(-1, cx);
+                cx.stop_propagation();
+            }
+            "right" => {
+                if self.context_menu.is_some() || !matches!(self.overlay, ActiveOverlay::None) {
+                    return;
+                }
+                self.move_selection(1, cx);
+                cx.stop_propagation();
+            }
+            "enter" => {
+                if self.context_menu.is_some() || !matches!(self.overlay, ActiveOverlay::None) {
+                    return;
+                }
+                if let Some(clip_id) = self.selected_clip_id.clone() {
+                    self.paste_clip(&clip_id, window, cx);
+                    cx.stop_propagation();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -236,6 +426,22 @@ impl Render for MainView {
             });
         });
 
+        let weak_clip_click = cx.weak_entity();
+        let on_clip_click = Arc::new(
+            move |clip_id: ClipId, window: &mut Window, cx: &mut gpui::App| {
+                let _ = weak_clip_click.update(cx, |this, cx| {
+                    this.handle_clip_click(clip_id, window, cx);
+                });
+            },
+        );
+
+        let weak_clip_copy = cx.weak_entity();
+        let on_clip_copy = Arc::new(move |clip_id: ClipId, cx: &mut gpui::App| {
+            let _ = weak_clip_copy.update(cx, |this, cx| {
+                this.copy_clip_with_feedback(clip_id, cx);
+            });
+        });
+
         let weak_menu_open = cx.weak_entity();
         let on_context_menu = Arc::new(
             move |clip_id: ClipId,
@@ -260,7 +466,10 @@ impl Render for MainView {
             clips: &self.clips,
             selected_clip_id: self.selected_clip_id.as_ref(),
             hovered_clip_id,
+            copied_clip_id: self.copied_clip_id.as_ref(),
             on_hover: on_clip_hover,
+            on_click: on_clip_click,
+            on_copy: on_clip_copy,
             on_context_menu,
             is_loading: self.is_loading,
             scroll_handle: &self.scroll_handle,
@@ -355,5 +564,21 @@ impl Render for MainView {
         }
 
         window_shell::frame_panel(panel, self.theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamped_selection_index_stops_at_boundaries() {
+        assert_eq!(clamped_selection_index(Some(0), -1, 3), Some(0));
+        assert_eq!(clamped_selection_index(Some(0), 1, 3), Some(1));
+        assert_eq!(clamped_selection_index(Some(2), 1, 3), Some(2));
+        assert_eq!(clamped_selection_index(Some(2), -1, 3), Some(1));
+        assert_eq!(clamped_selection_index(None, 1, 3), Some(0));
+        assert_eq!(clamped_selection_index(None, -1, 3), Some(2));
+        assert_eq!(clamped_selection_index(Some(0), 1, 0), None);
     }
 }

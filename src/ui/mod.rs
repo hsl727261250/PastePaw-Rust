@@ -3,6 +3,7 @@
 pub mod ai;
 pub mod history;
 pub mod hotkey;
+pub mod paste;
 pub mod settings;
 pub mod shared;
 pub mod tray;

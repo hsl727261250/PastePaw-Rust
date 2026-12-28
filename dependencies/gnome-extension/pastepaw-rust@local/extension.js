@@ -1,3 +1,4 @@
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -26,6 +27,7 @@ const DBUS_INTERFACE_XML = `
       <arg type="i" direction="out" name="height"/>
     </method>
     <method name="RestoreFocus"/>
+    <method name="SendPaste"/>
     <method name="AcquireHotkey"/>
     <method name="ReleaseHotkey"/>
     <signal name="HotkeyActivated"/>
@@ -35,6 +37,7 @@ const DBUS_INTERFACE_XML = `
 
 const PENDING_OPEN_TIMEOUT_MS = 2000;
 const REVEAL_TIMEOUT_MS = 200;
+const PASTE_DELAY_MS = 40;
 const RECT_TOLERANCE_PX = 2;
 
 function isPastePawWindow(metaWindow) {
@@ -97,6 +100,10 @@ class ShellHelperService {
         this._extension._restorePreviousFocus();
     }
 
+    SendPaste() {
+        this._extension._schedulePaste();
+    }
+
     AcquireHotkeyAsync(_params, invocation) {
         this._extension._acquireHotkey(invocation.get_sender());
         invocation.return_value(null);
@@ -129,6 +136,8 @@ export default class PastePawBottomDockExtension extends Extension {
         this._hotkeySignalId = 0;
         this._savedMessageTrayBindings = null;
         this._shellKeybindingsSettings = null;
+        this._virtualKeyboard = null;
+        this._pasteTimeoutId = 0;
 
         this._createdId = global.display.connect(
             'window-created',
@@ -157,6 +166,8 @@ export default class PastePawBottomDockExtension extends Extension {
     }
 
     disable() {
+        this._cancelPendingPaste();
+        this._virtualKeyboard = null;
         this._releaseHotkey();
         this._unexportDbus();
         this._clearPendingOpen();
@@ -377,6 +388,36 @@ export default class PastePawBottomDockExtension extends Extension {
             return;
 
         Main.activateWindow(prev, global.get_current_time());
+    }
+
+    _cancelPendingPaste() {
+        if (this._pasteTimeoutId) {
+            GLib.source_remove(this._pasteTimeoutId);
+            this._pasteTimeoutId = 0;
+        }
+    }
+
+    _schedulePaste() {
+        this._cancelPendingPaste();
+        this._pasteTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PASTE_DELAY_MS, () => {
+            this._pasteTimeoutId = 0;
+            this._injectShiftInsert();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _injectShiftInsert() {
+        if (!this._virtualKeyboard) {
+            const seat = Clutter.get_default_backend().get_default_seat();
+            this._virtualKeyboard = seat.create_virtual_device(
+                Clutter.InputDeviceType.KEYBOARD_DEVICE,
+            );
+        }
+        const nowUs = GLib.get_monotonic_time();
+        this._virtualKeyboard.notify_keyval(nowUs, Clutter.KEY_Shift_L, Clutter.KeyState.PRESSED);
+        this._virtualKeyboard.notify_keyval(nowUs + 1, Clutter.KEY_Insert, Clutter.KeyState.PRESSED);
+        this._virtualKeyboard.notify_keyval(nowUs + 2, Clutter.KEY_Insert, Clutter.KeyState.RELEASED);
+        this._virtualKeyboard.notify_keyval(nowUs + 3, Clutter.KEY_Shift_L, Clutter.KeyState.RELEASED);
     }
 
     _isCandidateHistoryWindow(metaWindow) {

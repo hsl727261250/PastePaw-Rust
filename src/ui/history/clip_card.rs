@@ -14,6 +14,8 @@ use crate::ui::shared::theme::{self, ThemeTokens};
 const CARD_HOVER_SPRING: SpringConfig = SpringConfig::new(400.0, 30.0, 1.0);
 
 pub type ClipHoverCallback = Arc<dyn Fn(ClipId, bool, &mut App) + 'static>;
+pub type ClipClickCallback = Arc<dyn Fn(ClipId, &mut Window, &mut App) + 'static>;
+pub type ClipCopyCallback = Arc<dyn Fn(ClipId, &mut App) + 'static>;
 pub type ClipContextMenuCallback =
     Arc<dyn Fn(ClipId, ClipKind, Point<Pixels>, &mut Window, &mut App) + 'static>;
 
@@ -23,7 +25,10 @@ pub struct ClipCard<'a> {
     pub clip: &'a DisplayClip,
     pub is_selected: bool,
     pub is_hovered: bool,
+    pub is_copied: bool,
     pub on_hover: ClipHoverCallback,
+    pub on_click: ClipClickCallback,
+    pub on_copy: ClipCopyCallback,
     pub on_context_menu: ClipContextMenuCallback,
     pub theme: ThemeTokens,
 }
@@ -97,7 +102,17 @@ impl<'a> ClipCard<'a> {
             }
         };
 
+        let copy_clip_id = self.clip.summary.id.clone();
+        let on_copy = self.on_copy;
+        let is_copied = self.is_copied;
+        let copy_icon = if is_copied {
+            icons::CHECK
+        } else {
+            icons::COPY
+        };
+
         let copy_button = div()
+            .id(("clip-copy-btn", self.index))
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -105,17 +120,28 @@ impl<'a> ClipCard<'a> {
             .w(px(20.0))
             .h(px(20.0))
             .rounded_md()
+            .cursor_pointer()
             .hover(|style| style.bg(rgba(0x0000001a)))
+            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation();
+            })
+            .on_click(move |_event, _window, cx| {
+                cx.stop_propagation();
+                on_copy(copy_clip_id.clone(), cx);
+            })
             .child(
                 svg()
-                    .data(icons::COPY)
+                    .data(copy_icon)
                     .size(px(13.0))
                     .text_color(self.theme.header_ink),
             )
             .with_spring(
                 ("clip-copy-spring", self.index),
-                SpringAnimation::new(CARD_HOVER_SPRING).to(target_val),
-                |el, t| el.opacity(t.clamp(0.0, 1.0)),
+                SpringAnimation::new(CARD_HOVER_SPRING).to(if is_copied { 1.0 } else { target_val }),
+                move |el, t| {
+                    let opacity = if is_copied { 1.0 } else { t.clamp(0.0, 1.0) };
+                    el.opacity(opacity)
+                },
             );
 
         let header = div()
@@ -253,9 +279,11 @@ impl<'a> ClipCard<'a> {
             );
 
         let clip_id = self.clip.summary.id.clone();
+        let click_clip_id = clip_id.clone();
         let context_clip_id = clip_id.clone();
         let clip_kind = self.clip.summary.kind;
         let on_hover = self.on_hover;
+        let on_click = self.on_click;
         let on_context_menu = self.on_context_menu;
 
         // Keep the hover hitbox stationary so lifting the inner card never flickers at the bottom edge.
@@ -267,6 +295,9 @@ impl<'a> ClipCard<'a> {
             .cursor_pointer()
             .on_hover(move |hovered, _window, cx| {
                 on_hover(clip_id.clone(), *hovered, cx);
+            })
+            .on_click(move |_event, window, cx| {
+                on_click(click_clip_id.clone(), window, cx);
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();

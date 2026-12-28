@@ -244,7 +244,6 @@ impl<'a> ClipContextMenu<'a> {
         let layout = compute_menu_layout(self.state.position, self.viewport);
         let text_enabled = self.state.clip_kind == ClipKind::Text;
         let submenu_open = text_enabled && self.state.ai_submenu_open;
-        let submenu_bounds = submenu_open.then_some(layout.submenu_bounds);
 
         let close_submenu_on_hover = {
             let cb = self.on_submenu_change.clone();
@@ -264,14 +263,24 @@ impl<'a> ClipContextMenu<'a> {
         let toggle_submenu_on_click = self.on_submenu_change.clone();
         let was_open = submenu_open;
 
-        let on_dismiss = self.on_dismiss.clone();
+        let on_dismiss_left = self.on_dismiss.clone();
+        let on_dismiss_right = self.on_dismiss.clone();
+        let backdrop = div()
+            .id("clip-context-menu-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
+                cx.stop_propagation();
+                on_dismiss_left(cx);
+            })
+            .on_mouse_down(MouseButton::Right, move |_event, _window, cx| {
+                cx.stop_propagation();
+                on_dismiss_right(cx);
+            });
+
         let main_menu = self
             .menu_surface("clip-context-menu", MENU_WIDTH)
-            .on_mouse_down_out(move |event, _window, cx| {
-                if !submenu_bounds.is_some_and(|bounds| bounds.contains(&event.position)) {
-                    on_dismiss(cx);
-                }
-            })
             .child(self.render_item(
                 MenuItemSpec {
                     id: "ctx-menu-copy",
@@ -337,7 +346,7 @@ impl<'a> ClipContextMenu<'a> {
                 close_submenu_on_hover,
             ));
 
-        let mut overlay = div().absolute().inset_0().child(
+        let mut overlay = div().absolute().inset_0().child(backdrop).child(
             anchored()
                 .anchor(Anchor::TopLeft)
                 .position(layout.main_bounds.origin)
