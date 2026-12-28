@@ -1,3 +1,14 @@
+## Development principles
+
+Target strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**; fail compilation on unsupported targets.
+
+- **Current stage (UI only)**: Focus solely on the GPUI UI in `src/ui/`. Core modules (`app`/`domain`/`infra`/`platform`) are intentionally removed; defer storage, clipboard capture, auto-paste, hotkeys, and AI requests until the UI is done.
+- **Zero extra configuration**: Use each platform's fixed defaults or computed behavior directly rather than user-facing knobs or speculative policy/config structs.
+- **Shared UI, minimal seam**: Keep `src/ui/shell/` and `src/ui/components/` platform-agnostic. Route platform window options and outer framing solely through `src/ui/window_shell/` (`window_options`, `frame_panel`), keeping `linux.rs` and `windows.rs` unconditionally compiled while portable.
+- **Minimum complexity**: Introduce seams only where the two target platforms actually diverge; prefer direct implementations and composition over wrapper traits or duplicated views.
+
+Read `docs/architecture.md` before changing UI layout, window framing, platform-specific code, or module boundaries.
+
 ## Agent skills
 
 ### Issue tracker

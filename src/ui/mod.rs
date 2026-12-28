@@ -5,6 +5,9 @@
 
 pub mod actions;
 pub mod components;
+pub mod demo;
+pub mod icons;
 pub mod layout;
 pub mod shell;
 pub mod theme;
+pub mod window_shell;

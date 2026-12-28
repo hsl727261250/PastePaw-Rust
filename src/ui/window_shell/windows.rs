@@ -1,0 +1,34 @@
+use gpui::{
+    App, Bounds, Div, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    div, prelude::*, px, size,
+};
+
+use super::APP_ID;
+use crate::ui::layout;
+use crate::ui::theme::ThemeTokens;
+
+const DEFAULT_WINDOW_WIDTH: f32 = 1100.0;
+
+pub(super) fn window_options(cx: &App) -> WindowOptions {
+    let bounds = Bounds::centered(
+        None,
+        size(px(DEFAULT_WINDOW_WIDTH), px(layout::PANEL_HEIGHT)),
+        cx,
+    );
+
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(APP_ID.into()),
+            ..Default::default()
+        }),
+        window_background: WindowBackgroundAppearance::Opaque,
+        app_id: Some(APP_ID.into()),
+        ..Default::default()
+    }
+}
+
+/// Windows 11 26H2+ panel rendered flush inside the native OS window frame.
+pub(super) fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
+    div().size_full().bg(theme.background).child(panel)
+}

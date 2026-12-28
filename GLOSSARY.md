@@ -1,6 +1,8 @@
-# PastePaw (Phase 1)
+# PastePaw
 
-PastePaw is a local clipboard history manager that captures text and images the user copies, lets the user select items to auto-paste into the previous app, and lets the user ask AI about selected text clips.
+PastePaw is a local clipboard history manager targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**. It captures text and images the user copies, lets the user select items to auto-paste into the previous app, and lets the user ask AI about selected text clips.
+
+> **Current stage:** UI-only (`src/ui/`). Core modules (`app`, `domain`, `infra`, `platform`) are intentionally removed while the GPUI interface is completed. The domain terms below are preserved for the later core implementation stage.
 
 ## Language
 
@@ -9,7 +11,7 @@ A single captured snapshot of clipboard content, deduplicated by its **Content H
 _Avoid_: Record, entry, item (when referring to the domain entity)
 
 **Clip Content**:
-The payload of a **Clip**, limited in Phase 1 to plain text or a PNG image.
+The payload of a **Clip**, limited initially to plain text or a PNG image.
 _Avoid_: Blob, raw data, payload string
 
 **Content Hash**:
@@ -28,4 +30,4 @@ _Avoid_: Shortcut (reserve "hotkey" for toggling PastePaw)
 A user prompt paired with a selected text **Clip**'s content, sent to an OpenAI-compatible endpoint to produce an answer.
 _Avoid_: Job, command
 
-> Deferred beyond Phase 1: Folders, All View, Source App, Ghost Clip, Ignored App, Rich Text (HTML/RTF), Stable Hash, Retention Policy, persisted AI annotations, themes, i18n, tray, updater.
+> Previewed in UI only (`src/ui/demo.rs`): Folders, All View, Source App display. Deferred until after UI stage: core storage/capture/auto-paste/AI modules, Rich Text (HTML/RTF), Ghost Clip, Ignored App, Stable Hash, Retention Policy, persisted AI annotations, multi-theme switching, i18n, tray, updater.

@@ -1,15 +1,19 @@
-use gpui::{AnyElement, div, prelude::*, px};
+use gpui::{AnyElement, ScrollHandle, div, prelude::*, px};
 
-use crate::domain::clip::{ClipId, ClipSummary};
-use crate::ui::components::clip_card::ClipCard;
+use crate::domain::clip::ClipId;
+use crate::ui::components::clip_card::{ClipCard, ClipHoverCallback};
+use crate::ui::demo::DisplayClip;
 use crate::ui::layout;
 use crate::ui::theme::ThemeTokens;
 
 /// Horizontal scrollable clip strip with loading and empty states.
 pub struct ClipList<'a> {
-    pub clips: &'a [ClipSummary],
+    pub clips: &'a [DisplayClip],
     pub selected_clip_id: Option<&'a ClipId>,
+    pub hovered_clip_id: Option<&'a ClipId>,
+    pub on_hover: ClipHoverCallback,
     pub is_loading: bool,
+    pub scroll_handle: &'a ScrollHandle,
     pub theme: ThemeTokens,
 }
 
@@ -39,31 +43,40 @@ impl<'a> ClipList<'a> {
                     div()
                         .text_base()
                         .text_color(self.theme.text_primary)
-                        .child("No clipboard history yet"),
+                        .child("No clips yet"),
                 )
                 .child(
                     div()
                         .text_sm()
                         .text_color(self.theme.text_muted)
-                        .child("Copy text or images to start capturing."),
+                        .child("Copy something to your clipboard and it will appear here."),
                 )
                 .into_any_element();
         }
 
         let mut row = div()
+            .id("clip-list-scroll")
             .flex()
             .size_full()
             .items_center()
+            .overflow_x_scroll()
+            .overflow_y_hidden()
+            .track_scroll(self.scroll_handle)
             .gap(px(layout::CARD_GAP))
             .px(px(layout::SIDE_PADDING))
-            .py(px(layout::CARD_VERTICAL_PADDING));
+            .pt(px(layout::CARD_VERTICAL_PADDING + 2.0))
+            .pb(px(layout::CARD_VERTICAL_PADDING + 4.0));
 
-        for clip in self.clips {
-            let is_selected = self.selected_clip_id == Some(&clip.id);
+        for (index, clip) in self.clips.iter().enumerate() {
+            let is_selected = self.selected_clip_id == Some(&clip.summary.id);
+            let is_hovered = self.hovered_clip_id == Some(&clip.summary.id);
             row = row.child(
                 ClipCard {
+                    index,
                     clip,
                     is_selected,
+                    is_hovered,
+                    on_hover: self.on_hover.clone(),
                     theme: self.theme,
                 }
                 .render_element(),

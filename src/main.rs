@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{App, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, QuitMode, prelude::*};
 use gpui_platform::application;
 
 use pastepaw_rs::app::ai_service::AiService;
@@ -18,8 +18,8 @@ use pastepaw_rs::infra::ai_client::OpenAiCompatibleClient;
 use pastepaw_rs::infra::settings_store::JsonSettingsStore;
 use pastepaw_rs::infra::storage::clip_repo::SqliteClipRepository;
 use pastepaw_rs::infra::storage::image_store::FileImageStore;
-use pastepaw_rs::ui::layout;
 use pastepaw_rs::ui::shell::main_view::MainView;
+use pastepaw_rs::ui::window_shell;
 
 fn default_platform_adapters() -> (
     Arc<dyn ClipboardPort>,
@@ -79,24 +79,15 @@ fn main() {
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
-            let bounds = Bounds::centered(None, size(px(1100.0), px(layout::WINDOW_HEIGHT)), cx);
+            let window_options = window_shell::window_options(cx);
 
             let clips = clip_service.clone();
             let ai = ai_service.clone();
             let settings = settings_service.clone();
 
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("pastepaw-rs".into()),
-                        ..Default::default()
-                    }),
-                    app_id: Some("pastepaw-rs".into()),
-                    ..Default::default()
-                },
-                move |_, cx| cx.new(|_| MainView::new(clips, ai, settings)),
-            )
+            cx.open_window(window_options, move |_, cx| {
+                cx.new(|_| MainView::new(clips, ai, settings))
+            })
             .detach_and_log_err(cx);
 
             cx.activate(true);

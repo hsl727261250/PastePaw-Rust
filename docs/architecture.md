@@ -1,95 +1,79 @@
-# Architecture Design: pastepaw-rs (Phase 1)
+# Architecture Design: pastepaw-rs (UI Stage)
 
-Rewriting `/home/hsl/project/PastePaw` (Tauri 2 + React + Windows-only) as a **Rust + GPUI** desktop application targeting **Windows** and **Linux (Wayland / X11)**.
+Rewriting `/home/hsl/project/PastePaw` (Tauri 2 + React + Windows-only) as a **Rust + GPUI** desktop application targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**.
 
-## 1. Phase 1 Scope
+## 1. Current Stage: UI Only
 
-Included in Phase 1:
-1. **Clipboard history management**: capture plain text and PNG images, deduplicate by content hash, list/search/paginate, delete single clip, clear all.
-2. **Select & auto-paste**: write the selected clip (text or image) back to the system clipboard, hide the window, restore previous foreground focus, and inject `Shift+Insert` or `Ctrl+V` (with global hotkey toggle).
-3. **Select & ask AI**: pick a text clip, enter a question (or choose a quick prompt), call an OpenAI-compatible endpoint (`base_url`, `api_key`, `model`), display the answer.
+The project is currently focused solely on completing the **GPUI UI layer** and visual interactions using local demo data:
+- Core modules (`src/app/`, `src/domain/`, `src/infra/`, `src/platform/`) have been removed from the repository for now.
+- Storage, clipboard capture, deduplication, auto-paste, global hotkeys, and AI requests are deferred until the UI is finished.
 
-Explicitly deferred from Phase 1:
-- Folders, drag-to-folder, and folder counts
-- Rich text (HTML / RTF), URL / file clip variants
-- Source app name, executable, icon extraction, Ghost Clip, and Ignored Apps
-- Persisted AI annotations and customizable prompt/title editors
-- System tray, auto-updater, multi-theme switching, Mica/DWM rounded corners, slide animations, multi-language i18n, and separate settings window
+> **Current build note:** `src/lib.rs`, `src/main.rs`, and `src/ui/{demo.rs, shell/main_view.rs, components/clip_card.rs, components/clip_list.rs}` still reference the removed `app`/`domain`/`infra`/`platform` modules. Replacing those references with UI-local types/state is the prerequisite to compile and preview the standalone UI.
 
-## 2. Module Layout & Dependency Direction
+## 2. Development Principles
 
-Single Cargo crate with strict one-way dependencies (`src/domain/` has zero imports from `gpui`, `infra`, `platform`, or `ui`):
+1. **Exact target platforms only**: Support strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**. Keep code targeted to these two environments without legacy OS, X11, or fallback compatibility layers; fail compilation on unsupported targets.
+2. **Zero extra configuration**: Minimize user-facing knobs and avoid speculative policy or settings structs. Each platform uses its own fixed defaults or computed behavior directly.
+3. **UI-first, staged execution**: Finish the GPUI interface and interactions before introducing core business logic, persistence, OS hooks, or network clients.
+4. **Minimal platform seam, shared UI**: Keep `src/ui/shell/` and `src/ui/components/` platform-agnostic and free of `#[cfg(target_os = ...)]`. Isolate OS-specific GPUI window creation and outer framing inside `src/ui/window_shell/`.
+5. **Minimum complexity**: Add a seam only where Windows and Ubuntu GNOME Wayland actually diverge; prefer direct platform implementations and element composition over wrapper traits or duplicated views.
 
-```text
-ui/  ──►  app/  ──►  domain/  ◄──  infra/
-                         ▲
-                         └───────  platform/
-```
+## 3. Current Repository Layout
 
 ```text
-src/
-├── main.rs                      # Composition root: wires services and opens MainView
-├── lib.rs                       # Crate module declarations
-├── domain/                      # Pure domain model, rules, and seam traits (ports)
-│   ├── clip.rs                  # Clip, ClipId, ContentHash, ClipContent (Text | Image), ImageMeta, ClipSummary, ClipQuery
-│   ├── ai.rs                    # AiSettings, AiRequest, QuickPrompt
-│   ├── settings.rs              # AppSettings (hotkey, paste_method, max_items, ai)
-│   ├── ingestion.rs             # evaluate_capture: unchanged hash, self-paste suppression, bump vs insert
-│   ├── ports.rs                 # ClipRepository, ImageStore, SettingsStore, ClipboardPort, InputInjector, AiClient, WindowControl
-│   └── error.rs                 # DomainError
-├── app/                         # Application use-case services
-│   ├── state.rs                 # AppEvent
-│   ├── clip_service.rs          # list/get/count/delete/clear_all/paste (auto-paste sequence)
-│   ├── settings_service.rs      # In-memory cache + SettingsStore sync
-│   ├── ingestion_coordinator.rs # Self-paste tracking, capture evaluation, persistence
-│   ├── ai_service.rs            # Ask AI orchestration for text clips
-│   └── window_controller.rs     # Minimal show/hide/toggle with RAII transition guard
-├── infra/                       # Non-OS adapters
-│   ├── storage/
-│   │   ├── sqlite.rs            # SQLite schema (`clips`, `clip_images`)
-│   │   ├── clip_repo.rs         # ClipRepository adapter
-│   │   └── image_store.rs       # On-disk PNG storage (`images/<clip_id>.png`)
-│   ├── settings_store.rs        # settings.json persistence
-│   └── ai_client.rs             # OpenAI-compatible HTTP client
-├── platform/                    # OS adapters (Linux & Windows)
-│   ├── linux/{clipboard,hotkey,input,window}.rs
-│   └── windows/{clipboard,hotkey,input,window}.rs
-└── ui/                          # GPUI presentation layer (single dark theme)
-    ├── layout.rs                # Shared panel/card metrics
-    ├── theme.rs                 # ThemeTokens
-    ├── actions.rs               # Keyboard actions
-    ├── shell/main_view.rs       # Root view + ActiveOverlay (AskAi | AiSettings)
-    └── components/
-        ├── control_bar.rs       # Search, item count, AI Settings, Clear
-        ├── clip_list.rs         # Horizontal clip strip (loading / empty states)
-        ├── clip_card.rs         # Text/Image preview card
-        ├── ai_panel.rs          # Ask AI overlay panel
-        └── ai_settings_modal.rs # Base URL / Model / API Key overlay
+├── assets/demo/                     # Demo screenshots used by preview clip cards
+├── contrib/gnome-extension/
+│   └── pastepaw-rs@local/           # GNOME Shell 50 bottom-dock helper (Ubuntu 26.04+ Wayland)
+├── docs/
+│   ├── agents/                      # Skill/tracker/domain doc conventions
+│   └── architecture.md              # This document
+└── src/
+    ├── main.rs                      # Entry shell (still references deleted core modules)
+    ├── lib.rs                       # Module declarations (still declares deleted core modules)
+    └── ui/                          # GPUI presentation layer
+        ├── layout.rs                # Shared panel/card metrics
+        ├── theme.rs                 # ThemeTokens and color helpers
+        ├── icons.rs                 # Embedded SVG icons
+        ├── demo.rs                  # Preview demo clips & folders
+        ├── actions.rs               # Keyboard actions
+        ├── window_shell/            # Cross-platform GPUI window-shell seam
+        │   ├── mod.rs               # APP_ID, window_options, frame_panel
+        │   ├── linux.rs             # Ubuntu 26.04+ GNOME Wayland floating panel & bottom-dock options
+        │   └── windows.rs           # Windows 11 26H2+ native framed window & options
+        ├── shell/main_view.rs       # Platform-agnostic root view + ActiveOverlay
+        └── components/              # Platform-agnostic GPUI components
+            ├── control_bar.rs       # Search, folder pills, and actions
+            ├── clip_list.rs         # Horizontal clip strip (loading / empty states)
+            ├── clip_card.rs         # Text/Image preview card
+            ├── ai_panel.rs          # Ask AI overlay panel
+            └── ai_settings_modal.rs # Base URL / Model / API Key overlay
 ```
 
-## 3. Core Flows
+## 4. Cross-Platform UI Split (`src/ui/window_shell/`)
 
-### Clipboard Ingestion (Text & Image)
-1. Platform clipboard watcher captures text or PNG image bytes and computes `ContentHash`.
-2. `IngestionCoordinator` calls `domain::ingestion::evaluate_capture(...)`:
-   - Same as `last_hash` → ignore.
-   - Matches `ignore_hash` (self-paste) → ignore.
-   - Already in DB → bump `created_at` to top.
-   - Otherwise → save PNG via `ImageStore` (if image) and insert into `clips` (+ `clip_images`).
+Most UI code is shared GPUI rendering in `src/ui/shell/` and `src/ui/components/`. Platform differences live behind two functions in `src/ui/window_shell/`:
 
-### Auto-Paste
-1. UI invokes `clip_service.paste(clip_id)`.
-2. Service loads the clip (and PNG bytes from `ImageStore` for images), writes to `ClipboardPort`, marks self-paste hash, and bumps `created_at`.
-3. `window_controller.hide()` hides PastePaw, restores previous foreground window, and calls `InputInjector::send_paste(method)`.
+| Target | Module | Behavior |
+| --- | --- | --- |
+| Ubuntu 26.04+ GNOME Wayland | `src/ui/window_shell/linux.rs` | Client decorations, transparent background, bottom-docked bounds (`layout::WINDOW_HEIGHT` = `282px`, matching `contrib/gnome-extension/pastepaw-rs@local/`), `8px` outer margin, `16px` rounded panel border/shadow, `app_id = "pastepaw-rs"`. |
+| Windows 11 26H2+ | `src/ui/window_shell/windows.rs` | Native titlebar, opaque background, centered bounds (`layout::PANEL_HEIGHT` = `266px`), panel rendered flush inside the OS frame. |
 
-### Ask AI
-1. User selects a text clip and opens `AiPanel` with a prompt (or `QuickPrompt`).
-2. `ai_service.ask_about_clip(clip_id, prompt)` validates non-empty prompt, text content, and API key, then calls `AiClient::ask`.
-3. `AiPanel` renders the answer for viewing/copying.
+Maintenance rules:
+1. Keep platform dispatch strictly inside `src/ui/window_shell/mod.rs`, failing compilation with `compile_error!` on unsupported targets.
+2. Keep `window_shell/linux.rs` and `window_shell/windows.rs` unconditionally compiled while they depend only on portable GPUI types, so `cargo test` type-checks both targets from either host. Gate only future raw OS calls (e.g., Win32 DWM) when introduced.
+3. Implement each target's fixed defaults directly inside `linux.rs` and `windows.rs` instead of threading policy/config structs through `MainView`.
+4. Compose differing per-OS controls via element slots or values returned by `window_shell` instead of duplicating entire views or components.
 
-## 4. Recommended Implementation Order
+## 5. Next UI Steps & Deferred Core Work
 
-1. **Storage & hashing**: add SQLite, `serde`, `sha2`, `uuid`, `chrono` and complete `infra::storage` + `infra::settings_store`.
-2. **Platform clipboard + auto-paste**: implement `clipboard.rs`, `input.rs`, `hotkey.rs`, `window.rs` for your primary OS first (Linux or Windows).
-3. **GPUI interactions**: wire keyboard navigation, search input, card click/double-click paste, delete, and image rendering.
-4. **AI client & overlays**: add HTTP client (`reqwest`) and wire `ai_panel` + `ai_settings_modal`.
+### Current UI Stage
+1. Decouple `src/lib.rs`, `src/main.rs`, and `src/ui/` from the deleted `app`/`domain`/`infra`/`platform` modules using minimal UI-local types so the standalone UI compiles and runs.
+2. Complete GPUI interactions and visual polish (keyboard navigation, search input, card selection/actions, scroll feel, `AiPanel`, `AiSettingsModal`).
+3. Verify window framing and layout on both Ubuntu 26.04+ GNOME Wayland and Windows 11 26H2+.
+
+### Deferred Until After UI
+- Clipboard capture & deduplication (`ContentHash`, `Self-Paste`)
+- SQLite metadata storage & on-disk PNG storage
+- Global hotkey toggle, foreground focus restoration, and auto-paste injection (`Shift+Insert` / `Ctrl+V`)
+- OpenAI-compatible AI client & settings persistence
+- Future platform adapters under `src/platform/{linux,windows}/` kept separate from `gpui`

@@ -1,84 +1,268 @@
-use gpui::{AnyElement, div, prelude::*, px};
+use std::sync::Arc;
 
-use crate::domain::clip::{ClipKind, ClipSummary};
+use gpui::{
+    AnimationExt, AnyElement, App, BoxShadow, FontWeight, Hsla, ObjectFit, SpringAnimation,
+    SpringConfig, div, img, linear_color_stop, linear_gradient, prelude::*, px, rgba, svg,
+};
+
+use crate::domain::clip::{ClipId, ClipKind};
+use crate::ui::demo::DisplayClip;
+use crate::ui::icons;
 use crate::ui::layout;
-use crate::ui::theme::ThemeTokens;
+use crate::ui::theme::{self, ThemeTokens};
 
-/// Minimal clip card: type badge (Text / Image), preview, footer stats, and action hints.
+const CARD_HOVER_SPRING: SpringConfig = SpringConfig::new(400.0, 30.0, 1.0);
+
+pub type ClipHoverCallback = Arc<dyn Fn(ClipId, bool, &mut App) + 'static>;
+
+/// PastePaw-style light clip card with exact inner corner radii and spring hover animation.
 pub struct ClipCard<'a> {
-    pub clip: &'a ClipSummary,
+    pub index: usize,
+    pub clip: &'a DisplayClip,
     pub is_selected: bool,
+    pub is_hovered: bool,
+    pub on_hover: ClipHoverCallback,
     pub theme: ThemeTokens,
 }
 
 impl<'a> ClipCard<'a> {
     pub fn render_element(self) -> AnyElement {
-        let kind_label = match self.clip.kind {
-            ClipKind::Text => "TEXT",
-            ClipKind::Image => "IMAGE",
-        };
-        let footer = match self.clip.kind {
-            ClipKind::Text => format!("{} chars", self.clip.content_len),
+        let header_color = theme::app_header_color(self.clip.source_app);
+        let app_title = self.clip.source_app.to_uppercase();
+        let border_width = if self.is_selected { 2.0 } else { 1.0 };
+        let inner_radius = layout::CARD_RADIUS - border_width;
+        let target_val = if self.is_hovered { 1.0_f32 } else { 0.0_f32 };
+
+        let footer = match self.clip.summary.kind {
+            ClipKind::Text => format!("Text ({} chars)", self.clip.summary.content_len),
             ClipKind::Image => {
-                let kb = self.clip.image_size_bytes.unwrap_or(0) / 1024;
-                format!("{kb} KB")
+                let kb = self.clip.summary.image_size_bytes.unwrap_or(0) / 1024;
+                format!("Image ({kb}KB)")
             }
         };
 
-        div()
-            .flex()
-            .flex_col()
-            .w(px(layout::CARD_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .overflow_hidden()
-            .rounded_lg()
-            .border_1()
-            .border_color(if self.is_selected {
-                self.theme.accent
-            } else {
-                self.theme.border
-            })
-            .bg(self.theme.surface)
-            .child(
+        let content: AnyElement = match self.clip.summary.kind {
+            ClipKind::Image => {
+                if let Some(path) = &self.clip.image_file {
+                    div()
+                        .flex()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .p(px(6.0))
+                        .rounded_b(px(inner_radius))
+                        .child(
+                            img(path.clone())
+                                .size_full()
+                                .object_fit(ObjectFit::Contain),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .rounded_b(px(inner_radius))
+                        .text_xs()
+                        .text_color(self.theme.text_muted)
+                        .child("Image")
+                        .into_any_element()
+                }
+            }
+            ClipKind::Text => {
+                let preview: String = self
+                    .clip
+                    .summary
+                    .preview
+                    .chars()
+                    .take(layout::PREVIEW_CHAR_LIMIT)
+                    .collect();
+
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(10.0))
-                    .py(px(6.0))
-                    .border_b_1()
-                    .border_color(self.theme.border)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(self.theme.text_muted)
-                            .child(kind_label),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(self.theme.text_muted)
-                            .child("Paste · AI · Del"),
-                    ),
+                    .size_full()
+                    .overflow_hidden()
+                    .p(px(10.0))
+                    .rounded_b(px(inner_radius))
+                    .font_family("monospace")
+                    .text_size(px(12.5))
+                    .line_height(px(17.0))
+                    .text_color(self.theme.text_primary)
+                    .whitespace_normal()
+                    .child(preview)
+                    .into_any_element()
+            }
+        };
+
+        let copy_button = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .w(px(20.0))
+            .h(px(20.0))
+            .rounded_md()
+            .hover(|style| style.bg(rgba(0x0000001a)))
+            .child(
+                svg()
+                    .data(icons::COPY)
+                    .size(px(13.0))
+                    .text_color(self.theme.header_ink),
+            )
+            .with_spring(
+                ("clip-copy-spring", self.index),
+                SpringAnimation::new(CARD_HOVER_SPRING).to(target_val),
+                |el, t| el.opacity(t.clamp(0.0, 1.0)),
+            );
+
+        let header = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(10.0))
+            .py(px(5.0))
+            .rounded_t(px(inner_radius))
+            .bg(header_color)
+            .child(
+                svg()
+                    .data(icons::app_icon_svg(self.clip.app_icon))
+                    .size(px(14.0))
+                    .flex_shrink_0()
+                    .text_color(self.theme.header_ink),
             )
             .child(
                 div()
                     .flex_1()
-                    .p(px(10.0))
                     .overflow_hidden()
-                    .text_sm()
-                    .text_color(self.theme.text_primary)
-                    .child(self.clip.preview.clone()),
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(self.theme.header_ink)
+                    .child(app_title),
+            )
+            .child(copy_button);
+
+        let body = div()
+            .relative()
+            .flex_1()
+            .overflow_hidden()
+            .rounded_b(px(inner_radius))
+            .bg(self.theme.card_bg)
+            .child(content)
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(layout::FOOTER_FADE_HEIGHT))
+                    .rounded_b(px(inner_radius))
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(self.theme.card_fade_top, 0.0),
+                        linear_color_stop(self.theme.card_fade_bottom, 1.0),
+                    )),
             )
             .child(
                 div()
-                    .px(px(10.0))
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .items_center()
+                    .px(px(12.0))
                     .py(px(6.0))
-                    .text_xs()
-                    .text_color(self.theme.text_muted)
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(self.theme.text_subtle)
                     .child(footer),
-            )
+            );
+
+        let base_border: Hsla = if self.is_selected {
+            header_color
+        } else {
+            self.theme.border.into()
+        };
+        let hover_border = if self.is_selected {
+            header_color
+        } else {
+            header_color.opacity(0.9)
+        };
+        let soft_shadow: Hsla = self.theme.shadow_soft.into();
+        let strong_shadow: Hsla = self.theme.shadow_strong.into();
+        let is_selected = self.is_selected;
+
+        let card_visual = div()
+            .id(("clip-card-visual", self.index))
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .rounded(px(layout::CARD_RADIUS))
+            .bg(self.theme.card_bg)
+            .border(px(border_width))
+            .active(|style| style.top(px(0.5)).opacity(0.96))
+            .child(header)
+            .child(body)
+            .with_spring(
+                ("clip-card-spring", self.index),
+                SpringAnimation::new(CARD_HOVER_SPRING).to(target_val),
+                move |el, t| {
+                    let t_clamped = t.clamp(0.0, 1.0);
+                    let lift = if is_selected {
+                        -2.0 - 2.0 * t
+                    } else {
+                        -4.0 * t
+                    };
+                    let drop_y = if is_selected {
+                        6.0 + 3.0 * t_clamped
+                    } else {
+                        2.0 + 6.0 * t_clamped
+                    };
+                    let drop_blur = if is_selected {
+                        14.0 + 6.0 * t_clamped
+                    } else {
+                        8.0 + 10.0 * t_clamped
+                    };
+                    let drop_color = if is_selected {
+                        strong_shadow
+                    } else {
+                        theme::lerp_hsla(soft_shadow, strong_shadow, t_clamped)
+                    };
+                    let glow_alpha = if is_selected {
+                        0.35 + 0.25 * t_clamped
+                    } else {
+                        0.28 * t_clamped
+                    };
+
+                    el.top(px(lift))
+                        .border_color(theme::lerp_hsla(base_border, hover_border, t_clamped))
+                        .shadow(vec![
+                            BoxShadow::new(px(0.0), px(drop_y), drop_color)
+                                .blur_radius(px(drop_blur)),
+                            BoxShadow::new(px(0.0), px(0.0), header_color.opacity(glow_alpha))
+                                .blur_radius(px(6.0 + 4.0 * t_clamped)),
+                        ])
+                },
+            );
+
+        let clip_id = self.clip.summary.id.clone();
+        let on_hover = self.on_hover;
+
+        // Keep the hover hitbox stationary so lifting the inner card never flickers at the bottom edge.
+        div()
+            .id(("clip-card-slot", self.index))
+            .w(px(layout::CARD_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .cursor_pointer()
+            .on_hover(move |hovered, _window, cx| {
+                on_hover(clip_id.clone(), *hovered, cx);
+            })
+            .child(card_visual)
             .into_any_element()
     }
 }
