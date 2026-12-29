@@ -1,8 +1,7 @@
 //! Ubuntu 26.04+ GNOME Wayland global `<Super>v` hotkey backend.
 //!
-//! Subscribes to `HotkeyActivated` from the `pastepaw-rust@local` GNOME Shell extension
-//! over session D-Bus (`org.pastepaw.ShellHelper`). The extension exclusively grabs
-//! `<Super>v` while enabled regardless of whether this process is running.
+//! Registers `<Super>v` via `org.pastepaw.ShellHelper.Hotkey.RegisterHotkey`
+//! (with `steal_system_binding = true`) and subscribes to `HotkeyActivated(accelerator)`.
 
 use std::thread;
 
@@ -15,8 +14,9 @@ use super::HotkeyEvent;
 
 const BUS_NAME: &str = "org.pastepaw.ShellHelper";
 const OBJECT_PATH: &str = "/org/pastepaw/ShellHelper";
-const INTERFACE: &str = "org.pastepaw.ShellHelper";
+const HOTKEY_INTERFACE: &str = "org.pastepaw.ShellHelper.Hotkey";
 const SIGNAL_HOTKEY_ACTIVATED: &str = "HotkeyActivated";
+const HOTKEY_ACCELERATOR: &str = "<Super>v";
 
 #[derive(Clone, Default)]
 pub(super) struct Handle;
@@ -25,18 +25,25 @@ impl Handle {
     pub(super) fn repair(&self) {
         let _ = thread::Builder::new()
             .name("pastepaw-hotkey-repair".into())
-            .spawn(repair_hotkey);
+            .spawn(register_hotkey);
     }
 
     pub(super) fn release(&self) {}
 }
 
-fn is_service_absent(err: &zbus::Error) -> bool {
-    let msg = err.to_string();
-    msg.contains("ServiceUnknown") || msg.contains("NameHasNoOwner")
+fn register_hotkey_on(conn: &Connection) {
+    if let Err(err) = conn.call_method(
+        Some(BUS_NAME),
+        OBJECT_PATH,
+        Some(HOTKEY_INTERFACE),
+        "RegisterHotkey",
+        &(HOTKEY_ACCELERATOR, true),
+    ) {
+        eprintln!("pastepaw-rust: Hotkey.RegisterHotkey failed: {err}");
+    }
 }
 
-fn repair_hotkey() {
+fn register_hotkey() {
     let conn = match Connection::session() {
         Ok(conn) => conn,
         Err(err) => {
@@ -44,16 +51,7 @@ fn repair_hotkey() {
             return;
         }
     };
-    if let Err(err) = conn.call_method(
-        Some(BUS_NAME),
-        OBJECT_PATH,
-        Some(INTERFACE),
-        "RepairHotkey",
-        &(),
-    ) && !is_service_absent(&err)
-    {
-        eprintln!("pastepaw-rust: ShellHelper.RepairHotkey failed: {err}");
-    }
+    register_hotkey_on(&conn);
 }
 
 fn run_listener(tx: Sender<HotkeyEvent>) {
@@ -69,7 +67,7 @@ fn run_listener(tx: Sender<HotkeyEvent>) {
         Ok(MatchRule::builder()
             .msg_type(MessageType::Signal)
             .path(OBJECT_PATH)?
-            .interface(INTERFACE)?
+            .interface(HOTKEY_INTERFACE)?
             .member(SIGNAL_HOTKEY_ACTIVATED)?
             .build())
     })() {
@@ -88,10 +86,22 @@ fn run_listener(tx: Sender<HotkeyEvent>) {
         }
     };
 
+    register_hotkey_on(&conn);
+
     for message in hotkey_iter {
-        let Ok(_message) = message else {
-            break;
+        let message = match message {
+            Ok(msg) => msg,
+            Err(err) => {
+                eprintln!("pastepaw-rust: hotkey D-Bus stream error: {err}");
+                break;
+            }
         };
+        let Ok(accelerator) = message.body().deserialize::<String>() else {
+            continue;
+        };
+        if !accelerator.eq_ignore_ascii_case(HOTKEY_ACCELERATOR) {
+            continue;
+        }
         if tx.try_send(HotkeyEvent::ToggleHistory).is_err() && tx.is_closed() {
             break;
         }

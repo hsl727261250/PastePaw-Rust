@@ -1,8 +1,6 @@
-//! Ubuntu 26.04+ GNOME Wayland paste injection via `org.pastepaw.ShellHelper`.
-//! The extension sends `Ctrl+Shift+V` to known terminals and `Shift+Insert` to other apps.
-//!
-//! Degrades quietly to a no-op when the optional `pastepaw-rust@local` GNOME Shell
-//! extension is absent or disabled.
+//! Ubuntu 26.04+ GNOME Wayland paste injection via `org.pastepaw.ShellHelper.Input`.
+//! Requests `mode = "auto"` (`Ctrl+Shift+V` for known terminals, `Shift+Insert` otherwise)
+//! after a `40ms` settle delay following `RestoreFocus`.
 
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -11,7 +9,9 @@ use zbus::blocking::Connection;
 
 const BUS_NAME: &str = "org.pastepaw.ShellHelper";
 const OBJECT_PATH: &str = "/org/pastepaw/ShellHelper";
-const INTERFACE: &str = "org.pastepaw.ShellHelper";
+const INPUT_INTERFACE: &str = "org.pastepaw.ShellHelper.Input";
+const PASTE_MODE_AUTO: &str = "auto";
+const PASTE_DELAY_MS: u32 = 40;
 
 fn session_connection() -> Option<Connection> {
     static CONN: OnceLock<Mutex<Option<Connection>>> = OnceLock::new();
@@ -42,15 +42,11 @@ pub(super) fn send_paste() {
             if let Err(err) = conn.call_method(
                 Some(BUS_NAME),
                 OBJECT_PATH,
-                Some(INTERFACE),
+                Some(INPUT_INTERFACE),
                 "SendPaste",
-                &(),
+                &(PASTE_MODE_AUTO, PASTE_DELAY_MS),
             ) {
-                let msg = err.to_string();
-                if msg.contains("ServiceUnknown") || msg.contains("NameHasNoOwner") {
-                    return;
-                }
-                eprintln!("pastepaw-rust: ShellHelper.SendPaste failed: {err}");
+                eprintln!("pastepaw-rust: Input.SendPaste failed: {err}");
             }
         });
 }

@@ -43,6 +43,13 @@ fn main() -> ExitCode {
         }
     };
 
+    if let Err(err) = clipboard::check_platform_ready() {
+        let notice = single_instance::shell_helper_unavailable_notice(&err);
+        eprintln!("pastepaw-rust: {} ({err})", notice.heading);
+        single_instance::show_notice(notice);
+        return ExitCode::FAILURE;
+    }
+
     let history_store = match HistoryStore::open_default() {
         Ok(store) => store,
         Err(err) => {
@@ -57,6 +64,7 @@ fn main() -> ExitCode {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             let history_store = cx.new(|_| history_store);
+            window_shell::register_panel();
             let clipboard_events = clipboard::spawn();
             let tray_events = tray::spawn();
             let (hotkey_events, hotkey_handle) = hotkey::spawn();

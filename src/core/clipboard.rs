@@ -1,11 +1,12 @@
 //! System clipboard monitoring, payload filtering, and `Self-Paste` suppression.
 //!
 //! Zero extra configuration and no `gpui` dependency:
-//! - Ubuntu 26.04+ GNOME Wayland (`linux.rs`): subscribes to `ClipboardChanged` from the
-//!   `pastepaw-rust@local` GNOME Shell extension (`Meta.Selection`, `SELECTION_CLIPBOARD` only),
-//!   degrading quietly when the extension is absent.
+//! - Ubuntu 26.04+ GNOME Wayland (`linux.rs`): talks exclusively to
+//!   `org.pastepaw.ShellHelper.Clipboard` (`ProtocolVersion == 2`, `Meta.Selection`,
+//!   `SELECTION_CLIPBOARD` only). Missing or incompatible extension fails startup explicitly;
+//!   runtime disconnects log errors without falling back to GPUI.
 //! - Windows 11 26H2+ (`windows.rs`): listens for `WM_CLIPBOARDUPDATE` on a hidden message-only
-//!   window (`AddClipboardFormatListener`).
+//!   window (`AddClipboardFormatListener`), while writes/reads continue using GPUI.
 //!
 //! Both backends ignore pre-existing clipboard contents on startup, capture `source_app`
 //! immediately when the clipboard changes, prioritize `Image > file:// URI > plain text`,
@@ -58,6 +59,127 @@ fn prune_expired(queue: &mut VecDeque<(ContentHash, Instant)>, now: Instant) {
     queue.retain(|(_, ts)| now.saturating_duration_since(*ts) <= SELF_WRITE_TTL);
 }
 
+/// Outcome of routing a clipboard write through the platform backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteOutcome {
+    /// Handled natively by the OS helper (`true` on success, `false` on failure).
+    Handled(bool),
+    /// Caller should write using GPUI's clipboard API (Windows 11 26H2+).
+    UseGpui,
+}
+
+/// Outcome of routing a plain-text clipboard read through the platform backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadOutcome {
+    /// Handled natively by the OS helper.
+    Handled(Option<String>),
+    /// Caller should read using GPUI's clipboard API (Windows 11 26H2+).
+    UseGpui,
+}
+
+/// Verify that the required platform clipboard helper is available before starting the UI.
+pub fn check_platform_ready() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::check_protocol_version()
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+}
+
+/// Write plain text via the OS clipboard helper when Linux owns clipboard I/O.
+pub fn write_text(text: &str) -> WriteOutcome {
+    #[cfg(target_os = "linux")]
+    {
+        WriteOutcome::Handled(linux::write_text(text))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = text;
+        WriteOutcome::UseGpui
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+}
+
+/// Write PNG image bytes via the OS clipboard helper when Linux owns clipboard I/O.
+pub fn write_image_png(bytes: &[u8]) -> WriteOutcome {
+    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+        eprintln!(
+            "pastepaw-rust: refusing to write invalid PNG payload ({} bytes, limit {})",
+            bytes.len(),
+            MAX_IMAGE_BYTES
+        );
+        return WriteOutcome::Handled(false);
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        WriteOutcome::Handled(linux::write_image_png(bytes))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = bytes;
+        WriteOutcome::UseGpui
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+}
+
+/// Read plain text via the OS clipboard helper when Linux owns clipboard I/O.
+pub fn read_text() -> ReadOutcome {
+    #[cfg(target_os = "linux")]
+    {
+        ReadOutcome::Handled(linux::read_text())
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        ReadOutcome::UseGpui
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+}
+
+/// Choose the highest-priority capture MIME type offered on Linux (`Image > file:// URI > text`).
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn select_capture_mime(mime_types: &[String]) -> Option<(&'static str, &'static str)> {
+    const PRIORITIES: [(&str, &str); 4] = [
+        ("image/png", "image"),
+        ("text/uri-list", "uri_list"),
+        ("text/plain;charset=utf-8", "text"),
+        ("text/plain", "text"),
+    ];
+    PRIORITIES
+        .into_iter()
+        .find(|&(mime, _)| mime_types.iter().any(|offered| offered == mime))
+}
+
+/// Choose the best MIME type for plain-text pasting into `TextInput`.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn select_text_read_mime(mime_types: &[String]) -> Option<&'static str> {
+    const PRIORITIES: [&str; 4] = [
+        "text/plain;charset=utf-8",
+        "text/plain",
+        "UTF8_STRING",
+        "text/uri-list",
+    ];
+    PRIORITIES
+        .into_iter()
+        .find(|&mime| mime_types.iter().any(|offered| offered == mime))
+}
+
 /// Record that PastePaw is about to write content with `hash` to the system clipboard so the
 /// resulting echo event is completely suppressed (neither added nor timestamp-bumped).
 pub fn mark_self_write_hash(hash: ContentHash) {
@@ -77,7 +199,7 @@ pub fn mark_self_write_text(text: &str) {
 
 /// Consume the oldest non-expired self-write token when the platform confirms ownership
 /// belonged to PastePaw without transferring payload bytes.
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 pub(super) fn consume_oldest_self_write() {
     let now = Instant::now();
     let mut guard = self_writes().lock().unwrap_or_else(|e| e.into_inner());
@@ -86,7 +208,7 @@ pub(super) fn consume_oldest_self_write() {
 }
 
 /// Return `true` (and consume the token) when `hash` matches a recent PastePaw clipboard write.
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 pub(super) fn consume_self_write(hash: &ContentHash) -> bool {
     let now = Instant::now();
     let mut guard = self_writes().lock().unwrap_or_else(|e| e.into_inner());
@@ -456,6 +578,51 @@ pub fn spawn() -> Receiver<ClipboardEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn select_capture_mime_follows_image_uri_text_priority() {
+        let mimes = vec![
+            "text/plain".to_string(),
+            "text/plain;charset=utf-8".to_string(),
+            "text/uri-list".to_string(),
+            "image/png".to_string(),
+        ];
+        assert_eq!(select_capture_mime(&mimes), Some(("image/png", "image")));
+        assert_eq!(
+            select_capture_mime(&mimes[..3]),
+            Some(("text/uri-list", "uri_list"))
+        );
+        assert_eq!(
+            select_capture_mime(&mimes[..2]),
+            Some(("text/plain;charset=utf-8", "text"))
+        );
+        assert_eq!(
+            select_capture_mime(&mimes[..1]),
+            Some(("text/plain", "text"))
+        );
+        assert_eq!(select_capture_mime(&["text/html".to_string()]), None);
+    }
+
+    #[test]
+    fn select_text_read_mime_prefers_utf8_plain_text() {
+        let mimes = vec![
+            "text/uri-list".to_string(),
+            "UTF8_STRING".to_string(),
+            "text/plain".to_string(),
+            "text/plain;charset=utf-8".to_string(),
+        ];
+        assert_eq!(select_text_read_mime(&mimes), Some("text/plain;charset=utf-8"));
+        assert_eq!(select_text_read_mime(&mimes[..3]), Some("text/plain"));
+        assert_eq!(select_text_read_mime(&mimes[..2]), Some("UTF8_STRING"));
+        assert_eq!(select_text_read_mime(&mimes[..1]), Some("text/uri-list"));
+    }
+
+    #[test]
+    fn write_image_png_rejects_empty_and_oversized_payloads() {
+        assert_eq!(write_image_png(&[]), WriteOutcome::Handled(false));
+        let oversized = vec![0u8; MAX_IMAGE_BYTES + 1];
+        assert_eq!(write_image_png(&oversized), WriteOutcome::Handled(false));
+    }
 
     #[test]
     fn filter_text_ignores_blank_and_preserves_indentation() {

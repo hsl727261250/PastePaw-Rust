@@ -6,7 +6,7 @@ use gpui::{
     ScrollEvent, Subscription, Window, div, prelude::*, px,
 };
 
-use crate::core::clipboard;
+use crate::core::clipboard::{self, WriteOutcome};
 use crate::core::{ClipId, ClipKind, FolderId, HistoryStore, PartitionTarget, TimestampMs};
 use crate::ui::ai::AiPanel;
 use crate::ui::history::clip_card::{ClipCardEvent, ClipEntry};
@@ -603,31 +603,34 @@ impl MainView {
         let Some(entry) = self.clip_list.find(clip_id) else {
             return false;
         };
-        let (item, self_hash) = match entry.clip.kind {
-            ClipKind::Text => (
-                ClipboardItem::new_string(entry.clip.content.clone()),
-                entry.clip.content_hash.clone(),
-            ),
-            ClipKind::Image => match self.store.read(cx).read_image_bytes(&entry.clip) {
-                Ok(bytes) => {
-                    let image = Image::from_bytes(ImageFormat::Png, bytes);
-                    (
-                        ClipboardItem::new_image(&image),
-                        entry.clip.content_hash.clone(),
-                    )
+        match entry.clip.kind {
+            ClipKind::Text => match clipboard::write_text(&entry.clip.content) {
+                WriteOutcome::Handled(ok) => ok,
+                WriteOutcome::UseGpui => {
+                    clipboard::mark_self_write_hash(entry.clip.content_hash.clone());
+                    cx.write_to_clipboard(ClipboardItem::new_string(entry.clip.content.clone()));
+                    true
                 }
+            },
+            ClipKind::Image => match self.store.read(cx).read_image_bytes(&entry.clip) {
+                Ok(bytes) => match clipboard::write_image_png(&bytes) {
+                    WriteOutcome::Handled(ok) => ok,
+                    WriteOutcome::UseGpui => {
+                        let image = Image::from_bytes(ImageFormat::Png, bytes);
+                        clipboard::mark_self_write_hash(entry.clip.content_hash.clone());
+                        cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                        true
+                    }
+                },
                 Err(err) => {
                     eprintln!(
                         "pastepaw-rust: failed to read image clip {}: {err}",
                         entry.clip.id.0
                     );
-                    return false;
+                    false
                 }
             },
-        };
-        clipboard::mark_self_write_hash(self_hash);
-        cx.write_to_clipboard(item);
-        true
+        }
     }
 
     fn show_copy_feedback(&mut self, clip_id: ClipId, cx: &mut Context<Self>) {

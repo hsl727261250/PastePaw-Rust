@@ -6,11 +6,122 @@ import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-const APP_ID = 'pastepaw-rust';
-// Matches `src/ui/shared/layout.rs`: PANEL_HEIGHT (282).
-const WINDOW_HEIGHT = 282;
+const PROTOCOL_VERSION = 2;
 
-const HOTKEY_ACCELERATOR = '<Super>v';
+const DBUS_BUS_NAME = 'org.pastepaw.ShellHelper';
+const DBUS_OBJECT_PATH = '/org/pastepaw/ShellHelper';
+const DBUS_ERROR_PREFIX = 'org.pastepaw.ShellHelper.Error';
+
+const ROOT_INTERFACE_XML = `
+<node>
+  <interface name="org.pastepaw.ShellHelper">
+    <property name="ProtocolVersion" type="u" access="read"/>
+  </interface>
+</node>
+`;
+
+const CLIPBOARD_INTERFACE_XML = `
+<node>
+  <interface name="org.pastepaw.ShellHelper.Clipboard">
+    <method name="GetCurrent">
+      <arg type="t" direction="out" name="seq"/>
+      <arg type="as" direction="out" name="mime_types"/>
+      <arg type="s" direction="out" name="source_app"/>
+      <arg type="u" direction="out" name="source_pid"/>
+      <arg type="s" direction="out" name="owner_client"/>
+      <arg type="s" direction="out" name="tag"/>
+    </method>
+    <method name="Read">
+      <arg type="t" direction="in" name="seq"/>
+      <arg type="s" direction="in" name="mime"/>
+      <arg type="ay" direction="out" name="data"/>
+    </method>
+    <method name="SetContent">
+      <arg type="s" direction="in" name="mime"/>
+      <arg type="ay" direction="in" name="data"/>
+      <arg type="a{sv}" direction="in" name="options"/>
+      <arg type="t" direction="out" name="seq"/>
+    </method>
+    <signal name="ClipboardChanged">
+      <arg type="t" name="seq"/>
+      <arg type="as" name="mime_types"/>
+      <arg type="s" name="source_app"/>
+      <arg type="u" name="source_pid"/>
+      <arg type="s" name="owner_client"/>
+      <arg type="s" name="tag"/>
+    </signal>
+  </interface>
+</node>
+`;
+
+const INPUT_INTERFACE_XML = `
+<node>
+  <interface name="org.pastepaw.ShellHelper.Input">
+    <method name="SendPaste">
+      <arg type="s" direction="in" name="mode"/>
+      <arg type="u" direction="in" name="delay_ms"/>
+    </method>
+    <method name="SendKeys">
+      <arg type="s" direction="in" name="chord"/>
+      <arg type="u" direction="in" name="delay_ms"/>
+    </method>
+  </interface>
+</node>
+`;
+
+const FOCUS_INTERFACE_XML = `
+<node>
+  <interface name="org.pastepaw.ShellHelper.Focus">
+    <method name="GetFocusedApp">
+      <arg type="s" direction="out" name="app_id"/>
+      <arg type="u" direction="out" name="pid"/>
+    </method>
+    <method name="CapturePrevious"/>
+    <method name="RestoreFocus"/>
+  </interface>
+</node>
+`;
+
+const WINDOW_DOCK_INTERFACE_XML = `
+<node>
+  <interface name="org.pastepaw.ShellHelper.WindowDock">
+    <method name="RegisterWindow">
+      <arg type="s" direction="in" name="app_id"/>
+      <arg type="i" direction="in" name="height"/>
+      <arg type="s" direction="in" name="edge"/>
+    </method>
+    <method name="UnregisterWindow">
+      <arg type="s" direction="in" name="app_id"/>
+    </method>
+    <method name="PrepareOpen">
+      <arg type="s" direction="in" name="app_id"/>
+      <arg type="u" direction="in" name="pid"/>
+      <arg type="i" direction="out" name="x"/>
+      <arg type="i" direction="out" name="y"/>
+      <arg type="i" direction="out" name="width"/>
+      <arg type="i" direction="out" name="height"/>
+    </method>
+  </interface>
+</node>
+`;
+
+const HOTKEY_INTERFACE_XML = `
+<node>
+  <interface name="org.pastepaw.ShellHelper.Hotkey">
+    <method name="RegisterHotkey">
+      <arg type="s" direction="in" name="accelerator"/>
+      <arg type="b" direction="in" name="steal_system_binding"/>
+    </method>
+    <method name="UnregisterHotkey">
+      <arg type="s" direction="in" name="accelerator"/>
+    </method>
+    <signal name="HotkeyActivated">
+      <arg type="s" name="accelerator"/>
+    </signal>
+  </interface>
+</node>
+`;
+
 const KEYBINDING_SCHEMAS = [
     'org.gnome.shell.keybindings',
     'org.gnome.desktop.wm.keybindings',
@@ -22,51 +133,17 @@ const MEDIA_KEYS_SCHEMA = 'org.gnome.settings-daemon.plugins.media-keys';
 const CUSTOM_KEYBINDINGS_KEY = 'custom-keybindings';
 const CUSTOM_KEYBINDING_SCHEMA = 'org.gnome.settings-daemon.plugins.media-keys.custom-keybinding';
 const STRV_VARIANT_TYPE = new GLib.VariantType('as');
-
-const DBUS_BUS_NAME = 'org.pastepaw.ShellHelper';
-const DBUS_OBJECT_PATH = '/org/pastepaw/ShellHelper';
-const DBUS_INTERFACE_XML = `
-<node>
-  <interface name="org.pastepaw.ShellHelper">
-    <method name="PrepareOpen">
-      <arg type="u" direction="in" name="pid"/>
-      <arg type="i" direction="out" name="x"/>
-      <arg type="i" direction="out" name="y"/>
-      <arg type="i" direction="out" name="width"/>
-      <arg type="i" direction="out" name="height"/>
-    </method>
-    <method name="RestoreFocus"/>
-    <method name="SendPaste"/>
-    <method name="RepairHotkey"/>
-    <signal name="HotkeyActivated"/>
-    <signal name="ClipboardChanged">
-      <arg type="s" name="kind"/>
-      <arg type="ay" name="data"/>
-      <arg type="s" name="source_app"/>
-      <arg type="b" name="is_self"/>
-    </signal>
-  </interface>
-</node>
-`;
+const AY_VARIANT_TYPE = new GLib.VariantType('ay');
 
 const PENDING_OPEN_TIMEOUT_MS = 2000;
 const RESTORE_TIMEOUT_MS = 150;
 const REVEAL_TIMEOUT_MS = 200;
-const PASTE_DELAY_MS = 40;
 const HOTKEY_GRAB_RETRY_MS = 25;
 const HOTKEY_GRAB_MAX_RETRIES = 12;
 const RECT_TOLERANCE_PX = 2;
-const CLIPBOARD_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-const CLIPBOARD_MAX_TEXT_BYTES = 2 * 1024 * 1024;
 
-function isPastePawWindow(metaWindow) {
-    if (!metaWindow || metaWindow.get_window_type() !== Meta.WindowType.NORMAL)
-        return false;
-
-    const wmClass = (metaWindow.get_wm_class() ?? '').toLowerCase();
-    const wmInstance = (metaWindow.get_wm_class_instance() ?? '').toLowerCase();
-    return wmClass === APP_ID || wmInstance === APP_ID;
-}
+const VALID_PASTE_MODES = new Set(['auto', 'ctrl_v', 'ctrl_shift_v', 'shift_insert']);
+const VALID_DOCK_EDGES = new Set(['bottom', 'top']);
 
 const TERMINAL_WM_CLASSES = new Set([
     'org.gnome.terminal',
@@ -100,6 +177,61 @@ const TERMINAL_WM_CLASSES = new Set([
     'deepin-terminal',
     'dev.warp.warp',
 ]);
+
+const MODIFIER_KEYVALS = new Map([
+    ['ctrl', Clutter.KEY_Control_L],
+    ['control', Clutter.KEY_Control_L],
+    ['primary', Clutter.KEY_Control_L],
+    ['control_l', Clutter.KEY_Control_L],
+    ['control_r', Clutter.KEY_Control_R],
+    ['shift', Clutter.KEY_Shift_L],
+    ['shift_l', Clutter.KEY_Shift_L],
+    ['shift_r', Clutter.KEY_Shift_R],
+    ['alt', Clutter.KEY_Alt_L],
+    ['mod1', Clutter.KEY_Alt_L],
+    ['alt_l', Clutter.KEY_Alt_L],
+    ['alt_r', Clutter.KEY_Alt_R],
+    ['super', Clutter.KEY_Super_L],
+    ['meta', Clutter.KEY_Super_L],
+    ['mod4', Clutter.KEY_Super_L],
+    ['super_l', Clutter.KEY_Super_L],
+    ['super_r', Clutter.KEY_Super_R],
+]);
+
+const NAMED_KEYVALS = new Map([
+    ['insert', Clutter.KEY_Insert],
+    ['ins', Clutter.KEY_Insert],
+    ['enter', Clutter.KEY_Return],
+    ['return', Clutter.KEY_Return],
+    ['escape', Clutter.KEY_Escape],
+    ['esc', Clutter.KEY_Escape],
+    ['tab', Clutter.KEY_Tab],
+    ['backspace', Clutter.KEY_BackSpace],
+    ['delete', Clutter.KEY_Delete],
+    ['del', Clutter.KEY_Delete],
+    ['space', Clutter.KEY_space],
+    ['home', Clutter.KEY_Home],
+    ['end', Clutter.KEY_End],
+    ['page_up', Clutter.KEY_Page_Up],
+    ['pageup', Clutter.KEY_Page_Up],
+    ['page_down', Clutter.KEY_Page_Down],
+    ['pagedown', Clutter.KEY_Page_Down],
+    ['left', Clutter.KEY_Left],
+    ['right', Clutter.KEY_Right],
+    ['up', Clutter.KEY_Up],
+    ['down', Clutter.KEY_Down],
+]);
+
+function getWindowAppId(metaWindow) {
+    if (!metaWindow)
+        return '';
+    return (
+        metaWindow.get_wm_class() ||
+        metaWindow.get_wm_class_instance() ||
+        metaWindow.get_gtk_application_id?.() ||
+        ''
+    );
+}
 
 function isTerminalWindow(metaWindow) {
     if (!metaWindow)
@@ -140,20 +272,28 @@ function windowMatchesTarget(metaWindow, targetRect) {
     );
 }
 
-function getTargetPlacement() {
+function getActiveWorkArea() {
     const monitorIndex = global.display.get_current_monitor();
     const workArea = Main.layoutManager.getWorkAreaForMonitor(monitorIndex);
+    return {monitorIndex, workArea};
+}
+
+function getTargetPlacement(rule) {
+    const {monitorIndex, workArea} = getActiveWorkArea();
+    const y = rule.edge === 'top'
+        ? workArea.y
+        : workArea.y + workArea.height - rule.height;
     const targetRect = {
         x: workArea.x,
-        y: workArea.y + workArea.height - WINDOW_HEIGHT,
+        y,
         width: workArea.width,
-        height: WINDOW_HEIGHT,
+        height: rule.height,
     };
     return {monitorIndex, workArea, targetRect};
 }
 
-function removeConflictingHotkeyBindings() {
-    const target = HOTKEY_ACCELERATOR.toLowerCase();
+function removeConflictingHotkeyBindings(accelerator) {
+    const target = accelerator.toLowerCase();
     const schemaSource = Gio.SettingsSchemaSource.get_default();
     if (!schemaSource)
         return false;
@@ -197,56 +337,294 @@ function removeConflictingHotkeyBindings() {
     return removedAny;
 }
 
-class ShellHelperService {
+function lookupKeyval(token) {
+    const lower = token.toLowerCase();
+    if (NAMED_KEYVALS.has(lower))
+        return NAMED_KEYVALS.get(lower);
+
+    const exact = Clutter[`KEY_${token}`];
+    if (typeof exact === 'number')
+        return exact;
+
+    if (token.length === 1) {
+        const code = token.charCodeAt(0);
+        if (code >= 0x20 && code <= 0x7e)
+            return code;
+    }
+
+    const upperFirst = token.length > 0
+        ? token[0].toUpperCase() + token.slice(1).toLowerCase()
+        : '';
+    const normalized = Clutter[`KEY_${upperFirst}`];
+    if (typeof normalized === 'number')
+        return normalized;
+
+    const upper = Clutter[`KEY_${token.toUpperCase()}`];
+    if (typeof upper === 'number')
+        return upper;
+
+    return 0;
+}
+
+function parseKeyChord(chord) {
+    if (typeof chord !== 'string')
+        return null;
+    const trimmed = chord.trim();
+    if (!trimmed)
+        return null;
+
+    // Support both GTK-style (`<Control><Shift>v`) and `+`-separated (`Ctrl+Shift+V`).
+    const rawTokens = [];
+    let rest = trimmed;
+    while (rest.startsWith('<')) {
+        const end = rest.indexOf('>');
+        if (end <= 1)
+            return null;
+        rawTokens.push(rest.slice(1, end).trim());
+        rest = rest.slice(end + 1).trim();
+    }
+
+    if (rawTokens.length > 0) {
+        if (!rest)
+            return null;
+        rawTokens.push(rest);
+    } else {
+        for (const part of trimmed.split('+')) {
+            const p = part.trim();
+            if (!p)
+                return null;
+            rawTokens.push(p);
+        }
+    }
+
+    if (rawTokens.length === 0)
+        return null;
+
+    const modifiers = [];
+    for (let i = 0; i < rawTokens.length - 1; i++) {
+        const modKeyval = MODIFIER_KEYVALS.get(rawTokens[i].toLowerCase());
+        if (!modKeyval)
+            return null;
+        modifiers.push(modKeyval);
+    }
+
+    const keyToken = rawTokens[rawTokens.length - 1];
+    const keyval = lookupKeyval(keyToken);
+    if (!keyval)
+        return null;
+
+    return {modifiers, keyval};
+}
+
+function extractStringOption(options, key) {
+    if (!options || !Object.prototype.hasOwnProperty.call(options, key))
+        return '';
+    const value = options[key];
+    if (value instanceof GLib.Variant) {
+        const unpacked = value.deepUnpack();
+        return typeof unpacked === 'string' ? unpacked : '';
+    }
+    return typeof value === 'string' ? value : '';
+}
+
+function dbusError(name) {
+    return `${DBUS_ERROR_PREFIX}.${name}`;
+}
+
+class RootService {
+    get ProtocolVersion() {
+        return PROTOCOL_VERSION;
+    }
+}
+
+class ClipboardService {
     constructor(extension) {
         this._extension = extension;
     }
 
-    PrepareOpen(pid) {
-        const workArea = this._extension._prepareOpen(Number(pid));
-        return [workArea.x, workArea.y, workArea.width, workArea.height];
+    GetCurrent() {
+        const meta = this._extension._getCurrentClipboardMeta();
+        return [
+            meta.seq,
+            meta.mimeTypes,
+            meta.sourceApp,
+            meta.sourcePid,
+            meta.ownerClient,
+            meta.tag,
+        ];
+    }
+
+    ReadAsync(params, invocation) {
+        const [seqRaw, mime] = params;
+        const seq = Number(seqRaw);
+        this._extension._readClipboard(seq, mime, invocation);
+    }
+
+    SetContentAsync(params, invocation) {
+        const [mime, data, options] = params;
+        this._extension._setClipboard(mime, data, options, invocation);
+    }
+}
+
+class InputService {
+    constructor(extension) {
+        this._extension = extension;
+    }
+
+    SendPasteAsync(params, invocation) {
+        const [mode, delayMsRaw] = params;
+        if (!VALID_PASTE_MODES.has(mode)) {
+            invocation.return_dbus_error(
+                dbusError('InvalidArgument'),
+                `Unsupported paste mode: ${mode}`,
+            );
+            return;
+        }
+        const delayMs = Math.max(0, Number(delayMsRaw) || 0);
+        this._extension._scheduleInput({kind: 'paste', mode}, delayMs);
+        invocation.return_value(null);
+    }
+
+    SendKeysAsync(params, invocation) {
+        const [chord, delayMsRaw] = params;
+        const parsed = parseKeyChord(chord);
+        if (!parsed) {
+            invocation.return_dbus_error(
+                dbusError('InvalidArgument'),
+                `Invalid key chord: ${chord}`,
+            );
+            return;
+        }
+        const delayMs = Math.max(0, Number(delayMsRaw) || 0);
+        this._extension._scheduleInput({kind: 'keys', parsed}, delayMs);
+        invocation.return_value(null);
+    }
+}
+
+class FocusService {
+    constructor(extension) {
+        this._extension = extension;
+    }
+
+    GetFocusedApp() {
+        return this._extension._getFocusedApp();
+    }
+
+    CapturePrevious() {
+        this._extension._capturePreviousFocus();
     }
 
     RestoreFocus() {
         this._extension._requestRestoreFocus();
     }
+}
 
-    SendPaste() {
-        this._extension._schedulePaste();
+class WindowDockService {
+    constructor(extension) {
+        this._extension = extension;
     }
 
-    RepairHotkey() {
-        this._extension._acquireHotkey();
+    RegisterWindowAsync(params, invocation) {
+        const [appId, heightRaw, edge] = params;
+        const trimmedAppId = typeof appId === 'string' ? appId.trim() : '';
+        const height = Number(heightRaw);
+        if (!trimmedAppId || !Number.isFinite(height) || height <= 0 || !VALID_DOCK_EDGES.has(edge)) {
+            invocation.return_dbus_error(
+                dbusError('InvalidArgument'),
+                'RegisterWindow requires non-empty app_id, height > 0, and edge in {bottom, top}',
+            );
+            return;
+        }
+        this._extension._registerDockWindow(trimmedAppId, Math.round(height), edge);
+        invocation.return_value(null);
+    }
+
+    UnregisterWindow(appId) {
+        if (typeof appId === 'string')
+            this._extension._unregisterDockWindow(appId);
+    }
+
+    PrepareOpenAsync(params, invocation) {
+        const [appId, pidRaw] = params;
+        const trimmedAppId = typeof appId === 'string' ? appId.trim() : '';
+        if (!trimmedAppId) {
+            invocation.return_dbus_error(
+                dbusError('InvalidArgument'),
+                'PrepareOpen requires non-empty app_id',
+            );
+            return;
+        }
+        const workArea = this._extension._prepareOpen(trimmedAppId, Number(pidRaw) || 0);
+        invocation.return_value(
+            new GLib.Variant('(iiii)', [workArea.x, workArea.y, workArea.width, workArea.height]),
+        );
     }
 }
 
-export default class PastePawBottomDockExtension extends Extension {
+class HotkeyService {
+    constructor(extension) {
+        this._extension = extension;
+    }
+
+    RegisterHotkeyAsync(params, invocation) {
+        const [accelerator, stealSystemBinding] = params;
+        const trimmed = typeof accelerator === 'string' ? accelerator.trim() : '';
+        if (!trimmed) {
+            invocation.return_dbus_error(
+                dbusError('InvalidArgument'),
+                'RegisterHotkey requires non-empty accelerator',
+            );
+            return;
+        }
+        this._extension._registerHotkey(trimmed, Boolean(stealSystemBinding));
+        invocation.return_value(null);
+    }
+
+    UnregisterHotkey(accelerator) {
+        if (typeof accelerator === 'string')
+            this._extension._unregisterHotkey(accelerator);
+    }
+}
+
+export default class PastePawShellHelperExtension extends Extension {
     enable() {
+        this._dockRules = new Map();
         this._windowSignals = new Map();
         this._actorFirstFrameIds = new Map();
         this._hasFirstFrame = new Set();
         this._pendingLaterIds = new Map();
         this._revealStates = new Map();
         this._opacityLocks = new Map();
-        this._pidMatchedWindows = new Set();
+        this._pidMatchedWindows = new Map();
 
         this._pendingOpen = null;
         this._pendingRestore = null;
-        this._pendingPasteAfterRestore = false;
+        this._pendingInputAfterRestore = null;
         this._previousFocusWindow = null;
         this._previousFocusUnmanagedId = 0;
 
-        this._hotkeyActionId = 0;
-        this._hotkeyBindingName = null;
-        this._hotkeySignalId = 0;
-        this._hotkeyGrabRetryId = 0;
+        this._hotkeys = new Map();
+        this._hotkeySignalId = global.display.connect(
+            'accelerator-activated',
+            (_display, action) => this._onAcceleratorActivated(action),
+        );
+
         this._virtualKeyboard = null;
-        this._pasteTimeoutId = 0;
+        this._inputTimeoutId = 0;
 
         this._selection = global.display.get_selection();
         this._selectionChangedId = 0;
         this._clipboardSeq = 0;
-        this._clipboardCancellable = null;
+        this._currentClipboardMeta = {
+            seq: 0,
+            mimeTypes: [],
+            sourceApp: '',
+            sourcePid: 0,
+            ownerClient: '',
+            tag: '',
+        };
+        this._pendingOwnedMeta = null;
+        this._readCancellables = new Set();
 
         this._createdId = global.display.connect(
             'window-created',
@@ -258,8 +636,9 @@ export default class PastePawBottomDockExtension extends Extension {
             (_wm, actor) => {
                 const metaWindow = actor?.meta_window;
                 this._trackWindow(metaWindow);
-                if (this._isCandidateHistoryWindow(metaWindow))
-                    this._onHistoryWindowMatched(metaWindow, actor, /* fromMap */ true);
+                const rule = this._matchCandidateRule(metaWindow);
+                if (rule)
+                    this._onDockWindowMatched(metaWindow, actor, rule, /* fromMap */ true);
             },
         );
 
@@ -272,7 +651,6 @@ export default class PastePawBottomDockExtension extends Extension {
             this._trackWindow(actor.meta_window);
 
         this._exportDbus();
-        this._acquireHotkey();
         this._selectionChangedId = this._selection.connect(
             'owner-changed',
             (_selection, selectionType, source) =>
@@ -281,16 +659,24 @@ export default class PastePawBottomDockExtension extends Extension {
     }
 
     disable() {
-        this._cancelClipboardTransfer();
+        this._cancelReadTransfers();
         if (this._selection && this._selectionChangedId) {
             this._selection.disconnect(this._selectionChangedId);
             this._selectionChangedId = 0;
         }
         this._selection = null;
-        this._cancelPendingPaste();
+        this._pendingOwnedMeta = null;
+
+        this._cancelPendingInput();
         this._cancelPendingRestore();
         this._virtualKeyboard = null;
-        this._releaseHotkey();
+
+        this._releaseAllHotkeys();
+        if (this._hotkeySignalId) {
+            global.display.disconnect(this._hotkeySignalId);
+            this._hotkeySignalId = 0;
+        }
+
         this._unexportDbus();
         this._clearPendingOpen();
         this._clearPreviousFocus();
@@ -312,15 +698,25 @@ export default class PastePawBottomDockExtension extends Extension {
             this._untrackWindow(metaWindow, /* restoreVisibility */ true);
 
         this._pidMatchedWindows.clear();
+        this._dockRules.clear();
     }
 
     _exportDbus() {
-        this._dbusService = new ShellHelperService(this);
-        this._dbusExported = Gio.DBusExportedObject.wrapJSObject(
-            DBUS_INTERFACE_XML,
-            this._dbusService,
-        );
-        this._dbusExported.export(Gio.DBus.session, DBUS_OBJECT_PATH);
+        const specs = [
+            ['root', ROOT_INTERFACE_XML, new RootService()],
+            ['clipboard', CLIPBOARD_INTERFACE_XML, new ClipboardService(this)],
+            ['input', INPUT_INTERFACE_XML, new InputService(this)],
+            ['focus', FOCUS_INTERFACE_XML, new FocusService(this)],
+            ['windowDock', WINDOW_DOCK_INTERFACE_XML, new WindowDockService(this)],
+            ['hotkey', HOTKEY_INTERFACE_XML, new HotkeyService(this)],
+        ];
+
+        this._exported = {};
+        for (const [key, xml, impl] of specs) {
+            const exported = Gio.DBusExportedObject.wrapJSObject(xml, impl);
+            exported.export(Gio.DBus.session, DBUS_OBJECT_PATH);
+            this._exported[key] = exported;
+        }
 
         this._busOwnerId = Gio.bus_own_name(
             Gio.BusType.SESSION,
@@ -339,173 +735,245 @@ export default class PastePawBottomDockExtension extends Extension {
             Gio.bus_unown_name(this._busOwnerId);
             this._busOwnerId = null;
         }
-        if (this._dbusExported) {
-            this._dbusExported.unexport();
-            this._dbusExported = null;
+        if (this._exported) {
+            for (const exported of Object.values(this._exported))
+                exported.unexport();
+            this._exported = null;
         }
-        this._dbusService = null;
     }
 
-    _acquireHotkey() {
-        this._cancelPendingHotkeyGrab();
-        this._ungrabHotkeyOnly();
+    // --- Hotkey ---
 
-        const removedBinding = removeConflictingHotkeyBindings();
-        if (this._tryGrabHotkey())
+    _registerHotkey(accelerator, stealSystemBinding) {
+        const key = accelerator.toLowerCase();
+        this._unregisterHotkey(accelerator);
+
+        const entry = {
+            key,
+            accelerator,
+            actionId: 0,
+            bindingName: null,
+            retryId: 0,
+            stealSystemBinding,
+        };
+        this._hotkeys.set(key, entry);
+
+        const removedBinding = stealSystemBinding
+            ? removeConflictingHotkeyBindings(accelerator)
+            : false;
+
+        if (this._tryGrabHotkey(entry))
             return;
 
         if (!removedBinding) {
-            console.warn(`pastepaw-rust@local: failed to grab ${HOTKEY_ACCELERATOR}`);
+            console.warn(`pastepaw-rust@local: failed to grab ${accelerator}`);
             return;
         }
 
         // Mutter queues META_PREF_KEYBINDINGS reloads at G_PRIORITY_DEFAULT_IDLE + 10 (210),
         // so try first at GLib.PRIORITY_LOW (300) right after the reload idle runs.
-        this._scheduleHotkeyGrabRetry(0, /* useIdle */ true);
+        this._scheduleHotkeyGrabRetry(entry, 0, /* useIdle */ true);
     }
 
-    _tryGrabHotkey() {
+    _unregisterHotkey(accelerator) {
+        const key = accelerator.toLowerCase();
+        const entry = this._hotkeys.get(key);
+        if (!entry)
+            return;
+        this._hotkeys.delete(key);
+        this._releaseHotkeyEntry(entry);
+    }
+
+    _releaseAllHotkeys() {
+        for (const entry of this._hotkeys.values())
+            this._releaseHotkeyEntry(entry);
+        this._hotkeys.clear();
+    }
+
+    _releaseHotkeyEntry(entry) {
+        if (entry.retryId) {
+            GLib.source_remove(entry.retryId);
+            entry.retryId = 0;
+        }
+        if (entry.bindingName) {
+            Main.wm.allowKeybinding(entry.bindingName, Shell.ActionMode.NONE);
+            entry.bindingName = null;
+        }
+        if (entry.actionId) {
+            global.display.ungrab_accelerator(entry.actionId);
+            entry.actionId = 0;
+        }
+    }
+
+    _tryGrabHotkey(entry) {
         const actionId = global.display.grab_accelerator(
-            HOTKEY_ACCELERATOR,
+            entry.accelerator,
             Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
         );
         if (actionId === Meta.KeyBindingAction.NONE)
             return false;
 
-        this._hotkeyActionId = actionId;
-        this._hotkeyBindingName = Meta.external_binding_name_for_action(actionId);
-        Main.wm.allowKeybinding(this._hotkeyBindingName, Shell.ActionMode.NORMAL);
-
-        this._hotkeySignalId = global.display.connect(
-            'accelerator-activated',
-            (_display, action) => {
-                if (action === this._hotkeyActionId)
-                    this._emitHotkeyActivated();
-            },
-        );
+        entry.actionId = actionId;
+        entry.bindingName = Meta.external_binding_name_for_action(actionId);
+        Main.wm.allowKeybinding(entry.bindingName, Shell.ActionMode.NORMAL);
         return true;
     }
 
-    _scheduleHotkeyGrabRetry(attempt, useIdle) {
+    _scheduleHotkeyGrabRetry(entry, attempt, useIdle) {
         const onRetry = () => {
-            this._hotkeyGrabRetryId = 0;
-            if (this._tryGrabHotkey())
+            entry.retryId = 0;
+            if (this._hotkeys.get(entry.key) !== entry)
+                return GLib.SOURCE_REMOVE;
+            if (this._tryGrabHotkey(entry))
                 return GLib.SOURCE_REMOVE;
             if (attempt >= HOTKEY_GRAB_MAX_RETRIES) {
-                console.warn(`pastepaw-rust@local: failed to grab ${HOTKEY_ACCELERATOR}`);
+                console.warn(`pastepaw-rust@local: failed to grab ${entry.accelerator}`);
                 return GLib.SOURCE_REMOVE;
             }
-            this._scheduleHotkeyGrabRetry(attempt + 1, /* useIdle */ false);
+            this._scheduleHotkeyGrabRetry(entry, attempt + 1, /* useIdle */ false);
             return GLib.SOURCE_REMOVE;
         };
 
-        this._hotkeyGrabRetryId = useIdle
+        entry.retryId = useIdle
             ? GLib.idle_add(GLib.PRIORITY_LOW, onRetry)
             : GLib.timeout_add(GLib.PRIORITY_DEFAULT, HOTKEY_GRAB_RETRY_MS, onRetry);
     }
 
-    _cancelPendingHotkeyGrab() {
-        if (this._hotkeyGrabRetryId) {
-            GLib.source_remove(this._hotkeyGrabRetryId);
-            this._hotkeyGrabRetryId = 0;
-        }
-    }
-
-    _releaseHotkey() {
-        this._cancelPendingHotkeyGrab();
-        this._ungrabHotkeyOnly();
-    }
-
-    _ungrabHotkeyOnly() {
-        if (this._hotkeySignalId) {
-            global.display.disconnect(this._hotkeySignalId);
-            this._hotkeySignalId = 0;
-        }
-        if (this._hotkeyBindingName) {
-            Main.wm.allowKeybinding(this._hotkeyBindingName, Shell.ActionMode.NONE);
-            this._hotkeyBindingName = null;
-        }
-        if (this._hotkeyActionId) {
-            global.display.ungrab_accelerator(this._hotkeyActionId);
-            this._hotkeyActionId = 0;
-        }
-    }
-
-    _emitHotkeyActivated() {
-        if (!this._dbusExported)
+    _onAcceleratorActivated(action) {
+        const hotkeyExport = this._exported?.hotkey;
+        if (!hotkeyExport)
             return;
 
-        this._dbusExported.emit_signal('HotkeyActivated', null);
-    }
-
-    _cancelClipboardTransfer() {
-        if (this._clipboardCancellable) {
-            this._clipboardCancellable.cancel();
-            this._clipboardCancellable = null;
+        for (const entry of this._hotkeys.values()) {
+            if (entry.actionId === action) {
+                hotkeyExport.emit_signal(
+                    'HotkeyActivated',
+                    new GLib.Variant('(s)', [entry.accelerator]),
+                );
+                return;
+            }
         }
     }
 
-    _captureClipboardSource() {
-        const focused = global.display.focus_window;
-        if (!focused)
-            return {sourceApp: '', isSelf: false};
-        if (isPastePawWindow(focused))
-            return {sourceApp: '', isSelf: true};
-        const sourceApp =
-            focused.get_wm_class() ||
-            focused.get_wm_class_instance() ||
-            focused.get_gtk_application_id?.() ||
-            '';
-        return {sourceApp, isSelf: false};
+    // --- Clipboard ---
+
+    _cancelReadTransfers() {
+        for (const cancellable of this._readCancellables)
+            cancellable.cancel();
+        this._readCancellables.clear();
     }
 
-    _emitClipboardChanged(kind, data, sourceApp, isSelf) {
-        if (!this._dbusExported)
+    _getCurrentClipboardMeta() {
+        if (this._currentClipboardMeta.seq === 0 && this._selection) {
+            const mimeTypes = this._selection.get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD) ?? [];
+            if (mimeTypes.length > 0) {
+                this._clipboardSeq += 1;
+                this._currentClipboardMeta = {
+                    seq: this._clipboardSeq,
+                    mimeTypes,
+                    sourceApp: '',
+                    sourcePid: 0,
+                    ownerClient: '',
+                    tag: '',
+                };
+            }
+        }
+        return this._currentClipboardMeta;
+    }
+
+    _emitClipboardChanged(meta) {
+        const clipboardExport = this._exported?.clipboard;
+        if (!clipboardExport)
             return;
 
-        this._dbusExported.emit_signal(
+        clipboardExport.emit_signal(
             'ClipboardChanged',
-            new GLib.Variant('(saysb)', [kind, data, sourceApp, isSelf]),
+            new GLib.Variant('(tassuss)', [
+                meta.seq,
+                meta.mimeTypes,
+                meta.sourceApp,
+                meta.sourcePid,
+                meta.ownerClient,
+                meta.tag,
+            ]),
         );
     }
 
     _onSelectionOwnerChanged(selectionType, source) {
-        if (selectionType !== Meta.SelectionType.SELECTION_CLIPBOARD || !source)
+        if (selectionType !== Meta.SelectionType.SELECTION_CLIPBOARD)
             return;
 
-        this._cancelClipboardTransfer();
-        const seq = ++this._clipboardSeq;
-        const {sourceApp, isSelf} = this._captureClipboardSource();
-        if (isSelf) {
-            this._emitClipboardChanged('self', new Uint8Array(), '', true);
+        this._cancelReadTransfers();
+
+        if (!source) {
+            this._pendingOwnedMeta = null;
+            this._clipboardSeq += 1;
+            const meta = {
+                seq: this._clipboardSeq,
+                mimeTypes: [],
+                sourceApp: '',
+                sourcePid: 0,
+                ownerClient: '',
+                tag: '',
+            };
+            this._currentClipboardMeta = meta;
+            this._emitClipboardChanged(meta);
             return;
         }
 
-        const mimeTypes = this._selection?.get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD) ?? [];
-        const mimeSet = new Set(mimeTypes);
-        const candidates = [];
-        if (mimeSet.has('image/png'))
-            candidates.push({mime: 'image/png', kind: 'image', maxBytes: CLIPBOARD_MAX_IMAGE_BYTES});
-        if (mimeSet.has('text/uri-list'))
-            candidates.push({mime: 'text/uri-list', kind: 'uri_list', maxBytes: CLIPBOARD_MAX_TEXT_BYTES});
-        if (mimeSet.has('text/plain;charset=utf-8'))
-            candidates.push({mime: 'text/plain;charset=utf-8', kind: 'text', maxBytes: CLIPBOARD_MAX_TEXT_BYTES});
-        if (mimeSet.has('text/plain'))
-            candidates.push({mime: 'text/plain', kind: 'text', maxBytes: CLIPBOARD_MAX_TEXT_BYTES});
-
-        if (candidates.length === 0)
+        if (this._pendingOwnedMeta && source === this._pendingOwnedMeta.source) {
+            const owned = this._pendingOwnedMeta;
+            this._pendingOwnedMeta = null;
+            const mimeTypes = this._selection?.get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD) ?? [];
+            const meta = {
+                seq: owned.seq,
+                mimeTypes: mimeTypes.length > 0 ? mimeTypes : [owned.mime],
+                sourceApp: '',
+                sourcePid: 0,
+                ownerClient: owned.ownerClient,
+                tag: owned.tag,
+            };
+            this._currentClipboardMeta = meta;
+            this._emitClipboardChanged(meta);
             return;
+        }
 
-        const cancellable = new Gio.Cancellable();
-        this._clipboardCancellable = cancellable;
-        this._transferClipboardCandidate(seq, candidates, 0, sourceApp, cancellable);
+        this._pendingOwnedMeta = null;
+        this._clipboardSeq += 1;
+        const focused = global.display.focus_window;
+        const mimeTypes = this._selection?.get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD) ?? [];
+        const meta = {
+            seq: this._clipboardSeq,
+            mimeTypes,
+            sourceApp: getWindowAppId(focused),
+            sourcePid: focused?.get_pid?.() ?? 0,
+            ownerClient: '',
+            tag: '',
+        };
+        this._currentClipboardMeta = meta;
+        this._emitClipboardChanged(meta);
     }
 
-    _transferClipboardCandidate(seq, candidates, index, sourceApp, cancellable) {
-        if (seq !== this._clipboardSeq || index >= candidates.length || !this._selection)
+    _readClipboard(seq, mime, invocation) {
+        if (!this._selection || seq <= 0 || seq !== this._clipboardSeq) {
+            invocation.return_dbus_error(
+                dbusError('StaleSelection'),
+                `Selection seq ${seq} is no longer current (current=${this._clipboardSeq})`,
+            );
             return;
+        }
 
-        const {mime, kind, maxBytes} = candidates[index];
+        const mimeTypes = this._selection.get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD) ?? [];
+        if (!mime || !mimeTypes.includes(mime)) {
+            invocation.return_dbus_error(
+                dbusError('MimeUnavailable'),
+                `MIME type unavailable for seq ${seq}: ${mime}`,
+            );
+            return;
+        }
+
+        const cancellable = new Gio.Cancellable();
+        this._readCancellables.add(cancellable);
         const outputStream = Gio.MemoryOutputStream.new_resizable();
         this._selection.transfer_async(
             Meta.SelectionType.SELECTION_CLIPBOARD,
@@ -514,74 +982,129 @@ export default class PastePawBottomDockExtension extends Extension {
             outputStream,
             cancellable,
             (sel, res) => {
-                if (this._clipboardCancellable === cancellable)
-                    this._clipboardCancellable = null;
-                if (seq !== this._clipboardSeq)
-                    return;
-
+                this._readCancellables.delete(cancellable);
                 let bytes;
                 try {
                     sel.transfer_finish(res);
                     outputStream.close(null);
                     bytes = outputStream.steal_as_bytes();
                 } catch (e) {
-                    if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                    if (
+                        e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED) ||
+                        this._clipboardSeq !== seq
+                    ) {
+                        invocation.return_dbus_error(
+                            dbusError('StaleSelection'),
+                            `Selection seq ${seq} changed during transfer`,
+                        );
                         return;
-                    this._transferClipboardCandidate(seq, candidates, index + 1, sourceApp, cancellable);
-                    return;
-                }
-
-                const size = bytes.get_size();
-                if (size === 0) {
-                    this._transferClipboardCandidate(seq, candidates, index + 1, sourceApp, cancellable);
-                    return;
-                }
-                if (size > maxBytes) {
-                    console.warn(
-                        `pastepaw-rust@local: skipping ${mime} clipboard payload (${size} bytes exceeds ${maxBytes})`,
+                    }
+                    invocation.return_dbus_error(
+                        dbusError('TransferFailed'),
+                        e.message ?? String(e),
                     );
                     return;
                 }
 
-                const data = bytes.get_data();
-                if (!data || data.byteLength === 0) {
-                    this._transferClipboardCandidate(seq, candidates, index + 1, sourceApp, cancellable);
+                if (this._clipboardSeq !== seq) {
+                    invocation.return_dbus_error(
+                        dbusError('StaleSelection'),
+                        `Selection seq ${seq} changed after transfer`,
+                    );
                     return;
                 }
 
-                this._emitClipboardChanged(kind, data, sourceApp, false);
+                invocation.return_value(
+                    GLib.Variant.new_tuple([
+                        GLib.Variant.new_from_bytes(AY_VARIANT_TYPE, bytes, true),
+                    ]),
+                );
             },
         );
     }
 
-    _prepareOpen(pid) {
-        this._cancelPendingRestore();
-        this._capturePreviousFocus();
-        this._clearPendingOpen();
-
-        if (pid > 0) {
-            const timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PENDING_OPEN_TIMEOUT_MS, () => {
-                this._pendingOpen = null;
-                return GLib.SOURCE_REMOVE;
-            });
-            this._pendingOpen = {pid, timeoutId};
+    _setClipboard(mime, data, options, invocation) {
+        if (!this._selection) {
+            invocation.return_dbus_error(
+                dbusError('Unavailable'),
+                'Selection manager unavailable',
+            );
+            return;
         }
 
-        const {workArea} = getTargetPlacement();
-        return workArea;
+        const trimmedMime = typeof mime === 'string' ? mime.trim() : '';
+        if (!trimmedMime) {
+            invocation.return_dbus_error(
+                dbusError('InvalidArgument'),
+                'SetContent requires non-empty mime',
+            );
+            return;
+        }
+
+        let bytes;
+        if (data instanceof GLib.Bytes) {
+            bytes = data;
+        } else if (data instanceof Uint8Array) {
+            bytes = GLib.Bytes.new(data);
+        } else if (ArrayBuffer.isView(data)) {
+            bytes = GLib.Bytes.new(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+        } else {
+            invocation.return_dbus_error(
+                dbusError('InvalidArgument'),
+                'SetContent payload must be a byte array',
+            );
+            return;
+        }
+
+        const explicitClient = extractStringOption(options, 'client_id');
+        const ownerClient = explicitClient || invocation.get_sender() || '';
+        const tag = extractStringOption(options, 'tag');
+
+        const seq = ++this._clipboardSeq;
+        const source = Meta.SelectionSourceMemory.new(trimmedMime, bytes);
+        const pending = {seq, mime: trimmedMime, source, ownerClient, tag};
+        this._pendingOwnedMeta = pending;
+
+        try {
+            this._selection.set_owner(Meta.SelectionType.SELECTION_CLIPBOARD, source);
+        } catch (e) {
+            if (this._pendingOwnedMeta === pending)
+                this._pendingOwnedMeta = null;
+            invocation.return_dbus_error(
+                dbusError('SetOwnerFailed'),
+                e.message ?? String(e),
+            );
+            return;
+        }
+
+        // If owner-changed is delivered asynchronously, expose the new seq immediately
+        // so callers invoking GetCurrent/Read right after SetContent see consistent state.
+        if (this._pendingOwnedMeta === pending) {
+            this._currentClipboardMeta = {
+                seq,
+                mimeTypes: [trimmedMime],
+                sourceApp: '',
+                sourcePid: 0,
+                ownerClient,
+                tag,
+            };
+        }
+
+        invocation.return_value(new GLib.Variant('(t)', [seq]));
     }
 
-    _clearPendingOpen() {
-        if (!this._pendingOpen)
-            return;
-        if (this._pendingOpen.timeoutId)
-            GLib.source_remove(this._pendingOpen.timeoutId);
-        this._pendingOpen = null;
+    // --- Focus ---
+
+    _getFocusedApp() {
+        const focused = global.display.focus_window;
+        if (!focused)
+            return ['', 0];
+        return [getWindowAppId(focused), focused.get_pid?.() ?? 0];
     }
 
     _capturePreviousFocus() {
         const focused = global.display.focus_window;
-        if (!focused || isPastePawWindow(focused))
+        if (!focused || this._matchRegisteredRule(focused))
             return;
 
         if (this._previousFocusWindow === focused)
@@ -602,17 +1125,17 @@ export default class PastePawBottomDockExtension extends Extension {
         this._previousFocusUnmanagedId = 0;
     }
 
-    _findOpenHistoryWindow() {
+    _findOpenDockWindow() {
         for (const actor of global.get_window_actors()) {
             const metaWindow = actor?.meta_window;
-            if (isPastePawWindow(metaWindow))
+            if (this._matchRegisteredRule(metaWindow))
                 return metaWindow;
         }
         return null;
     }
 
     _cancelPendingRestore() {
-        this._pendingPasteAfterRestore = false;
+        this._pendingInputAfterRestore = null;
         const pending = this._pendingRestore;
         if (!pending)
             return;
@@ -623,34 +1146,33 @@ export default class PastePawBottomDockExtension extends Extension {
             GLib.source_remove(pending.timeoutId);
     }
 
-    // Defer activating the previous window until the panel's xdg_toplevel is
-    // unmanaged so Mutter processes wl_data_device.set_selection before focus
-    // leaves pastepaw-rust over the same Wayland socket.
+    // Defer activating the previous window until any open registered dock window is
+    // unmanaged before injecting paste/key events.
     _requestRestoreFocus() {
         this._cancelPendingRestore();
 
-        const openPanel = this._findOpenHistoryWindow();
-        if (!openPanel) {
+        const openDock = this._findOpenDockWindow();
+        if (!openDock) {
             this._restorePreviousFocus();
             return;
         }
 
         const pending = {
-            window: openPanel,
+            window: openDock,
             unmanagedId: 0,
             timeoutId: 0,
         };
         const finish = () => {
             if (this._pendingRestore !== pending)
                 return;
-            const pasteAfter = this._pendingPasteAfterRestore;
+            const queuedInput = this._pendingInputAfterRestore;
             this._cancelPendingRestore();
             this._restorePreviousFocus();
-            if (pasteAfter)
-                this._startPasteTimer();
+            if (queuedInput)
+                this._startInputTimer(queuedInput.action, queuedInput.delayMs);
         };
 
-        pending.unmanagedId = openPanel.connect('unmanaged', finish);
+        pending.unmanagedId = openDock.connect('unmanaged', finish);
         pending.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RESTORE_TIMEOUT_MS, () => {
             pending.timeoutId = 0;
             finish();
@@ -666,81 +1188,176 @@ export default class PastePawBottomDockExtension extends Extension {
 
         if (!prev)
             return;
-        if (currentFocus && !isPastePawWindow(currentFocus))
+        if (currentFocus && !this._matchRegisteredRule(currentFocus))
             return;
 
         Main.activateWindow(prev, global.get_current_time());
     }
 
-    _cancelPendingPaste() {
-        this._pendingPasteAfterRestore = false;
-        if (this._pasteTimeoutId) {
-            GLib.source_remove(this._pasteTimeoutId);
-            this._pasteTimeoutId = 0;
+    // --- Input ---
+
+    _cancelPendingInput() {
+        this._pendingInputAfterRestore = null;
+        if (this._inputTimeoutId) {
+            GLib.source_remove(this._inputTimeoutId);
+            this._inputTimeoutId = 0;
         }
     }
 
-    _schedulePaste() {
-        this._cancelPendingPaste();
+    _scheduleInput(action, delayMs) {
+        this._cancelPendingInput();
         if (this._pendingRestore) {
-            this._pendingPasteAfterRestore = true;
+            this._pendingInputAfterRestore = {action, delayMs};
             return;
         }
-        this._startPasteTimer();
+        this._startInputTimer(action, delayMs);
     }
 
-    _startPasteTimer() {
-        if (this._pasteTimeoutId) {
-            GLib.source_remove(this._pasteTimeoutId);
-            this._pasteTimeoutId = 0;
+    _startInputTimer(action, delayMs) {
+        if (this._inputTimeoutId) {
+            GLib.source_remove(this._inputTimeoutId);
+            this._inputTimeoutId = 0;
         }
-        this._pasteTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PASTE_DELAY_MS, () => {
-            this._pasteTimeoutId = 0;
-            this._injectPaste();
+        this._inputTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+            this._inputTimeoutId = 0;
+            this._executeInput(action);
             return GLib.SOURCE_REMOVE;
         });
     }
 
-    _injectPaste() {
+    _ensureVirtualKeyboard() {
         if (!this._virtualKeyboard) {
             const seat = Clutter.get_default_backend().get_default_seat();
             this._virtualKeyboard = seat.create_virtual_device(
                 Clutter.InputDeviceType.KEYBOARD_DEVICE,
             );
         }
-        const nowUs = GLib.get_monotonic_time();
-        // Terminals like GNOME Terminal and Ptyxis bind Shift+Insert to PRIMARY selection;
-        // send Ctrl+Shift+V so they paste CLIPBOARD.
-        if (isTerminalWindow(global.display.focus_window)) {
-            this._virtualKeyboard.notify_keyval(nowUs, Clutter.KEY_Control_L, Clutter.KeyState.PRESSED);
-            this._virtualKeyboard.notify_keyval(nowUs + 1, Clutter.KEY_Shift_L, Clutter.KeyState.PRESSED);
-            this._virtualKeyboard.notify_keyval(nowUs + 2, Clutter.KEY_V, Clutter.KeyState.PRESSED);
-            this._virtualKeyboard.notify_keyval(nowUs + 3, Clutter.KEY_V, Clutter.KeyState.RELEASED);
-            this._virtualKeyboard.notify_keyval(nowUs + 4, Clutter.KEY_Shift_L, Clutter.KeyState.RELEASED);
-            this._virtualKeyboard.notify_keyval(nowUs + 5, Clutter.KEY_Control_L, Clutter.KeyState.RELEASED);
-            return;
-        }
-        this._virtualKeyboard.notify_keyval(nowUs, Clutter.KEY_Shift_L, Clutter.KeyState.PRESSED);
-        this._virtualKeyboard.notify_keyval(nowUs + 1, Clutter.KEY_Insert, Clutter.KeyState.PRESSED);
-        this._virtualKeyboard.notify_keyval(nowUs + 2, Clutter.KEY_Insert, Clutter.KeyState.RELEASED);
-        this._virtualKeyboard.notify_keyval(nowUs + 3, Clutter.KEY_Shift_L, Clutter.KeyState.RELEASED);
+        return this._virtualKeyboard;
     }
 
-    _isCandidateHistoryWindow(metaWindow) {
+    _emitChord(modifiers, keyval) {
+        const keyboard = this._ensureVirtualKeyboard();
+        let ts = GLib.get_monotonic_time();
+        for (const mod of modifiers)
+            keyboard.notify_keyval(ts++, mod, Clutter.KeyState.PRESSED);
+        keyboard.notify_keyval(ts++, keyval, Clutter.KeyState.PRESSED);
+        keyboard.notify_keyval(ts++, keyval, Clutter.KeyState.RELEASED);
+        for (let i = modifiers.length - 1; i >= 0; i--)
+            keyboard.notify_keyval(ts++, modifiers[i], Clutter.KeyState.RELEASED);
+    }
+
+    _executeInput(action) {
+        if (action.kind === 'keys') {
+            this._emitChord(action.parsed.modifiers, action.parsed.keyval);
+            return;
+        }
+
+        const mode = action.mode;
+        if (mode === 'ctrl_v') {
+            this._emitChord([Clutter.KEY_Control_L], Clutter.KEY_V);
+        } else if (mode === 'ctrl_shift_v') {
+            this._emitChord([Clutter.KEY_Control_L, Clutter.KEY_Shift_L], Clutter.KEY_V);
+        } else if (mode === 'shift_insert') {
+            this._emitChord([Clutter.KEY_Shift_L], Clutter.KEY_Insert);
+        } else if (isTerminalWindow(global.display.focus_window)) {
+            this._emitChord([Clutter.KEY_Control_L, Clutter.KEY_Shift_L], Clutter.KEY_V);
+        } else {
+            this._emitChord([Clutter.KEY_Shift_L], Clutter.KEY_Insert);
+        }
+    }
+
+    // --- WindowDock ---
+
+    _registerDockWindow(appId, height, edge) {
+        const key = appId.toLowerCase();
+        const rule = {appId, key, height, edge};
+        this._dockRules.set(key, rule);
+
+        for (const actor of global.get_window_actors()) {
+            const metaWindow = actor?.meta_window;
+            this._trackWindow(metaWindow);
+            if (this._matchRegisteredRule(metaWindow)?.key === key && hasNonZeroBuffer(metaWindow))
+                this._schedulePosition(metaWindow);
+        }
+    }
+
+    _unregisterDockWindow(appId) {
+        const key = appId.toLowerCase();
+        this._dockRules.delete(key);
+
+        if (this._pendingOpen?.appIdLower === key)
+            this._clearPendingOpen();
+
+        for (const [metaWindow, matchedKey] of [...this._pidMatchedWindows.entries()]) {
+            if (matchedKey === key) {
+                this._pidMatchedWindows.delete(metaWindow);
+                this._releaseNonDockWindow(metaWindow);
+            }
+        }
+    }
+
+    _prepareOpen(appId, pid) {
+        this._cancelPendingRestore();
+        this._capturePreviousFocus();
+        this._clearPendingOpen();
+
+        const appIdLower = appId.toLowerCase();
+        if (pid > 0 && this._dockRules.has(appIdLower)) {
+            const timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PENDING_OPEN_TIMEOUT_MS, () => {
+                this._pendingOpen = null;
+                return GLib.SOURCE_REMOVE;
+            });
+            this._pendingOpen = {appIdLower, pid, timeoutId};
+        }
+
+        const {workArea} = getActiveWorkArea();
+        return workArea;
+    }
+
+    _clearPendingOpen() {
+        if (!this._pendingOpen)
+            return;
+        if (this._pendingOpen.timeoutId)
+            GLib.source_remove(this._pendingOpen.timeoutId);
+        this._pendingOpen = null;
+    }
+
+    _matchRegisteredRule(metaWindow) {
         if (!metaWindow || metaWindow.get_window_type() !== Meta.WindowType.NORMAL)
-            return false;
+            return null;
 
-        if (isPastePawWindow(metaWindow))
-            return true;
+        const wmClass = (metaWindow.get_wm_class() ?? '').toLowerCase();
+        if (wmClass && this._dockRules.has(wmClass))
+            return this._dockRules.get(wmClass);
 
-        if (this._pidMatchedWindows.has(metaWindow) && !hasAnyWmClass(metaWindow))
-            return true;
+        const wmInstance = (metaWindow.get_wm_class_instance() ?? '').toLowerCase();
+        if (wmInstance && this._dockRules.has(wmInstance))
+            return this._dockRules.get(wmInstance);
 
-        return Boolean(
+        return null;
+    }
+
+    _matchCandidateRule(metaWindow) {
+        if (!metaWindow || metaWindow.get_window_type() !== Meta.WindowType.NORMAL)
+            return null;
+
+        const registered = this._matchRegisteredRule(metaWindow);
+        if (registered)
+            return registered;
+
+        const pidRuleKey = this._pidMatchedWindows.get(metaWindow);
+        if (pidRuleKey && !hasAnyWmClass(metaWindow))
+            return this._dockRules.get(pidRuleKey) ?? null;
+
+        if (
             this._pendingOpen &&
             !hasAnyWmClass(metaWindow) &&
-            metaWindow.get_pid() === this._pendingOpen.pid,
-        );
+            metaWindow.get_pid() === this._pendingOpen.pid
+        ) {
+            return this._dockRules.get(this._pendingOpen.appIdLower) ?? null;
+        }
+
+        return null;
     }
 
     _trackWindow(metaWindow) {
@@ -749,17 +1366,18 @@ export default class PastePawBottomDockExtension extends Extension {
 
         const ids = [
             metaWindow.connect('notify::wm-class', () => {
-                if (isPastePawWindow(metaWindow)) {
+                const registered = this._matchRegisteredRule(metaWindow);
+                if (registered) {
                     this._pidMatchedWindows.delete(metaWindow);
                     this._clearPendingOpen();
-                    this._onHistoryWindowMatched(
+                    this._onDockWindowMatched(
                         metaWindow,
                         metaWindow.get_compositor_private(),
+                        registered,
                         false,
                     );
                 } else if (this._pidMatchedWindows.delete(metaWindow) && hasAnyWmClass(metaWindow)) {
-                    // Window turned out not to be the history panel (e.g. `pastepaw-rust-settings`).
-                    this._releaseNonHistoryWindow(metaWindow);
+                    this._releaseNonDockWindow(metaWindow);
                 }
             }),
             metaWindow.connect('unmanaged', () => {
@@ -771,11 +1389,12 @@ export default class PastePawBottomDockExtension extends Extension {
         const actor = metaWindow.get_compositor_private();
         this._ensureFirstFrameListener(metaWindow, actor);
 
-        if (this._isCandidateHistoryWindow(metaWindow))
-            this._onHistoryWindowMatched(metaWindow, actor, false);
+        const rule = this._matchCandidateRule(metaWindow);
+        if (rule)
+            this._onDockWindowMatched(metaWindow, actor, rule, false);
     }
 
-    _releaseNonHistoryWindow(metaWindow) {
+    _releaseNonDockWindow(metaWindow) {
         this._cancelReveal(metaWindow);
         this._cancelPendingLater(metaWindow);
         this._unlockOpacity(metaWindow);
@@ -794,21 +1413,22 @@ export default class PastePawBottomDockExtension extends Extension {
             this._actorFirstFrameIds.delete(metaWindow);
             this._hasFirstFrame.add(metaWindow);
 
-            if (isPastePawWindow(metaWindow))
+            if (this._matchRegisteredRule(metaWindow))
                 this._schedulePosition(metaWindow);
         });
         this._actorFirstFrameIds.set(metaWindow, firstFrameId);
     }
 
-    _onHistoryWindowMatched(metaWindow, actor, fromMap) {
+    _onDockWindowMatched(metaWindow, actor, rule, fromMap) {
         this._ensureFirstFrameListener(metaWindow, actor);
 
-        if (isPastePawWindow(metaWindow)) {
+        const registered = this._matchRegisteredRule(metaWindow);
+        if (registered) {
             this._pidMatchedWindows.delete(metaWindow);
             this._clearPendingOpen();
             this._capturePreviousFocus();
         } else {
-            this._pidMatchedWindows.add(metaWindow);
+            this._pidMatchedWindows.set(metaWindow, rule.key);
         }
 
         // Lock opacity to 0 and suppress Shell's map effect before `_mapWindow` runs.
@@ -819,7 +1439,7 @@ export default class PastePawBottomDockExtension extends Extension {
             Main.wm.skipNextEffect(actor);
         }
 
-        if (isPastePawWindow(metaWindow) && this._hasFirstFrame.has(metaWindow))
+        if (registered && this._hasFirstFrame.has(metaWindow))
             this._schedulePosition(metaWindow);
     }
 
@@ -868,7 +1488,7 @@ export default class PastePawBottomDockExtension extends Extension {
         }
         this._hasFirstFrame.delete(metaWindow);
 
-        if (restoreVisibility && actor && isPastePawWindow(metaWindow))
+        if (restoreVisibility && actor && this._matchRegisteredRule(metaWindow))
             actor.opacity = 255;
 
         const ids = this._windowSignals.get(metaWindow);
@@ -891,17 +1511,17 @@ export default class PastePawBottomDockExtension extends Extension {
         if (this._pendingLaterIds.has(metaWindow))
             return;
 
-        // Run atomically right before Clutter redraws the next frame.
         const laterId = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
             this._pendingLaterIds.delete(metaWindow);
-            if (!isPastePawWindow(metaWindow))
+            const rule = this._matchRegisteredRule(metaWindow);
+            if (!rule)
                 return GLib.SOURCE_REMOVE;
             if (!hasNonZeroBuffer(metaWindow)) {
                 this._finishReveal(metaWindow, true);
                 return GLib.SOURCE_REMOVE;
             }
 
-            const {monitorIndex, targetRect} = getTargetPlacement();
+            const {monitorIndex, targetRect} = getTargetPlacement(rule);
             this._positionWindowAndReveal(metaWindow, monitorIndex, targetRect, /* activate */ true);
             return GLib.SOURCE_REMOVE;
         });
@@ -911,15 +1531,16 @@ export default class PastePawBottomDockExtension extends Extension {
     _repositionAll() {
         for (const actor of global.get_window_actors()) {
             const metaWindow = actor.meta_window;
-            if (isPastePawWindow(metaWindow) && hasNonZeroBuffer(metaWindow)) {
-                const {monitorIndex, targetRect} = getTargetPlacement();
+            const rule = this._matchRegisteredRule(metaWindow);
+            if (rule && hasNonZeroBuffer(metaWindow)) {
+                const {monitorIndex, targetRect} = getTargetPlacement(rule);
                 this._positionWindowAndReveal(metaWindow, monitorIndex, targetRect, false);
             }
         }
     }
 
     _positionWindowAndReveal(metaWindow, monitorIndex, targetRect, activate) {
-        if (!isPastePawWindow(metaWindow))
+        if (!this._matchRegisteredRule(metaWindow))
             return;
 
         const actor = metaWindow.get_compositor_private();

@@ -1,14 +1,6 @@
-# PastePaw Bottom Dock (GNOME Shell 50 Extension)
+# PastePaw Shell Helper (GNOME Shell 50 Extension)
 
-Compositor helper for `pastepaw-rust` on Ubuntu 26.04+ / GNOME Shell 50 Wayland (where `zwlr_layer_shell_v1` is not available).
-
-It matches windows with `app_id` / `wm_class` equal to `pastepaw-rust` (leaving `pastepaw-rust-settings` untouched) and uses zero GNOME Shell prototype patches:
-- exposes `org.pastepaw.ShellHelper` at `/org/pastepaw/ShellHelper` on the session bus for pre-registering upcoming panel opens by PID, reading the active monitor's logical work area, and restoring focus when closed from the tray,
-- locks the new panel window invisible (`actor.opacity = 0`) and calls `Main.wm.skipNextEffect()` as soon as it is created (even before `wm-class` arrives, via the pre-registered PID),
-- repositions and sizes the window in `Meta.LaterType.BEFORE_REDRAW` after verifying a non-zero buffer rect (`282px` tall, matching `layout::PANEL_HEIGHT`, flush along the active monitor's bottom work area edge above Ubuntu Dock),
-- reveals the window (`opacity = 255`) once both `get_frame_rect()` and `get_buffer_rect()` match the target geometry (with a `200ms` safety timeout).
-
-Because the history panel is closed via `window.remove_window()` on blur/toggle, Ubuntu Dock, Overview, and Alt+Tab remove it natively with no persistent icon.
+Generic single-client desktop helper extension for Ubuntu 26.04+ / GNOME Shell 50 Wayland (where `zwlr_layer_shell_v1`, `ext-data-control-v1`, and `zwlr-data-control-v1` are not available). Zero GNOME Shell prototype patches and no hardcoded app ID, window height, hotkey, MIME priority, byte limit, or `is_self` policy.
 
 ## Installation
 
@@ -25,16 +17,38 @@ On Wayland, GNOME Shell discovers newly added or updated extensions after loggin
 gnome-extensions enable pastepaw-rust@local
 ```
 
-## D-Bus Interface
+## D-Bus Interfaces (`ProtocolVersion = 2`)
 
-Service / interface: `org.pastepaw.ShellHelper`  
+Bus name: `org.pastepaw.ShellHelper`  
 Object path: `/org/pastepaw/ShellHelper`
 
-- `PrepareOpen(u pid) -> (i, i, i, i)`: saves the currently focused non-PastePaw window, arms PID-based pre-interception for `2s`, and returns `(x, y, width, height)` for the active monitor's work area.
-- `RestoreFocus()`: returns focus to the previously saved window if focus is currently unset or still on the history panel.
-- `SendPaste()`: after focus settles (`40ms`), injects `Ctrl+Shift+V` when the focused window matches a known terminal emulator (so VTE terminals paste `CLIPBOARD` rather than `PRIMARY`), or `Shift+Insert` otherwise.
-- `RepairHotkey()`: re-scans the 5 standard GNOME keybinding schemas (`org.gnome.shell.keybindings`, `org.gnome.desktop.wm.keybindings`, `org.gnome.mutter.keybindings`, `org.gnome.mutter.wayland.keybindings`, `org.gnome.settings-daemon.plugins.media-keys`) and `custom-keybindings`, permanently removes `<Super>v` from conflicting `as` keys (preserving other bindings such as `<Super>m`), clears `binding` on matching custom shortcuts (preserving `name` and `command`), and grabs `<Super>v` in `Shell.ActionMode.NORMAL` with `IGNORE_AUTOREPEAT`. Also runs automatically on `enable()` regardless of whether `pastepaw-rust` is running; `disable()` ungrabs `<Super>v` without restoring removed bindings, and GSettings changes are not watched continuously. Logs a warning on grab failure with no return value.
-- `HotkeyActivated()` (signal): emitted whenever the grabbed `<Super>v` accelerator fires (silently ignored when `pastepaw-rust` is not running).
+### `org.pastepaw.ShellHelper`
+- Property `ProtocolVersion: u` (read-only) — currently `2`.
+
+### `org.pastepaw.ShellHelper.Clipboard`
+- `GetCurrent() -> (seq: t, mime_types: as, source_app: s, source_pid: u, owner_client: s, tag: s)` — returns current `SELECTION_CLIPBOARD` metadata without transferring bytes (`seq = 0` when empty).
+- `Read(seq: t, mime: s) -> (data: ay)` — asynchronously reads `mime` for the current `seq` (no history cache, no extension byte cap beyond D-Bus's 128 MiB default). Returns `org.pastepaw.ShellHelper.Error.StaleSelection` if `seq` changed or `MimeUnavailable` if `mime` is absent.
+- `SetContent(mime: s, data: ay, options: a{sv}) -> (seq: t)` — single-MIME write via `Meta.SelectionSourceMemory`. Optional `options`: `client_id: s` (defaults to caller D-Bus sender), `tag: s`.
+- Signal `ClipboardChanged(seq: t, mime_types: as, source_app: s, source_pid: u, owner_client: s, tag: s)` — emitted when `SELECTION_CLIPBOARD` ownership changes. Callers decide self-writes using `owner_client`, `tag`, and `source_pid`.
+
+### `org.pastepaw.ShellHelper.Input`
+- `SendPaste(mode: s, delay_ms: u)` — `mode` is `auto` (`Ctrl+Shift+V` for known terminals, `Shift+Insert` otherwise), `ctrl_v`, `ctrl_shift_v`, or `shift_insert`. Waits for any pending `RestoreFocus` before applying `delay_ms`.
+- `SendKeys(chord: s, delay_ms: u)` — injects a modifier+key chord (e.g. `Ctrl+Shift+V`, `Shift+Insert`, `<Control><Shift>v`) via `Clutter.VirtualInputDevice`.
+
+### `org.pastepaw.ShellHelper.Focus`
+- `GetFocusedApp() -> (app_id: s, pid: u)` — active window identifier and PID.
+- `CapturePrevious()` — saves the currently focused window (skipping registered dock windows).
+- `RestoreFocus()` — restores focus to the saved window after any open registered dock window unmanages (`150ms` safety timeout).
+
+### `org.pastepaw.ShellHelper.WindowDock`
+- `RegisterWindow(app_id: s, height: i, edge: s)` — idempotent in-memory rule (`edge`: `bottom` or `top`); persists across client disconnects until unregistered or extension `disable()`.
+- `UnregisterWindow(app_id: s)` — removes a dock rule and releases any opacity lock.
+- `PrepareOpen(app_id: s, pid: u) -> (x: i, y: i, width: i, height: i)` — captures previous focus, arms PID-based pre-interception for `2s`, and returns the active monitor's logical work area.
+
+### `org.pastepaw.ShellHelper.Hotkey`
+- `RegisterHotkey(accelerator: s, steal_system_binding: b)` — idempotent in-memory grab in `Shell.ActionMode.NORMAL` with `IGNORE_AUTOREPEAT`. Removes conflicting bindings from the 5 standard GNOME keybinding schemas and `custom-keybindings` **only** when `steal_system_binding` is `true`.
+- `UnregisterHotkey(accelerator: s)` — ungrabs and deletes the registered hotkey.
+- Signal `HotkeyActivated(accelerator: s)` — emitted when a registered accelerator fires.
 
 ## Notes
 

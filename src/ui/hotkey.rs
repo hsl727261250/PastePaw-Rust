@@ -5,8 +5,8 @@
 //! - Windows 11 26H2+: uses `RegisterHotKey(MOD_WIN | MOD_NOREPEAT, 'V')` on a dedicated
 //!   message-loop thread; if occupied, updates `DisabledHotkeys` / `EnableClipboardHistory`,
 //!   prompts before restarting `explorer.exe`, and warns if another app still owns `Win+V`.
-//! - Ubuntu 26.04+ GNOME Wayland: the `pastepaw-rust@local` GNOME Shell extension
-//!   exclusively owns `<Super>v` while enabled and emits `HotkeyActivated` over session D-Bus.
+//! - Ubuntu 26.04+ GNOME Wayland: registers `<Super>v` with `steal_system_binding = true`
+//!   via `org.pastepaw.ShellHelper.Hotkey` and subscribes to `HotkeyActivated(accelerator)`.
 
 #[cfg(target_os = "linux")]
 mod linux;

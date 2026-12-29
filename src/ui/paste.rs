@@ -1,5 +1,5 @@
 //! Cross-platform paste injection seam for the two supported targets:
-//! - Ubuntu 26.04+ (GNOME Wayland via `org.pastepaw.ShellHelper.SendPaste`, `Ctrl+Shift+V` for terminals and `Shift+Insert` otherwise)
+//! - Ubuntu 26.04+ (GNOME Wayland via `org.pastepaw.ShellHelper.Input.SendPaste("auto", 40)`, `Ctrl+Shift+V` for terminals and `Shift+Insert` otherwise)
 //! - Windows 11 26H2+ (Win32 `SendInput` with `Shift+Insert`)
 
 #[cfg(target_os = "linux")]

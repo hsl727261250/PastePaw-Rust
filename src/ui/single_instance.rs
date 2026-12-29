@@ -104,6 +104,17 @@ pub fn history_load_failed_notice(error: &str) -> NoticeSpec {
     }
 }
 
+/// Build notice content when the required GNOME Shell helper extension is missing or incompatible.
+pub fn shell_helper_unavailable_notice(error: &str) -> NoticeSpec {
+    NoticeSpec {
+        title: NOTICE_TITLE,
+        heading: "GNOME Shell helper required",
+        message: "PastePaw requires the pastepaw-rust@local extension on Ubuntu GNOME Wayland.",
+        detail: Some(error.to_owned()),
+        is_error: true,
+    }
+}
+
 /// Attempt to acquire the current user session's single-instance lock.
 pub fn acquire() -> AcquireResult {
     #[cfg(target_os = "linux")]

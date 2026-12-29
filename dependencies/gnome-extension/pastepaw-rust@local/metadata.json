@@ -1,9 +1,9 @@
 {
   "uuid": "pastepaw-rust@local",
-  "name": "PastePaw Bottom Dock",
-  "description": "Positions the pastepaw-rust clipboard panel along the bottom edge of the active monitor above the dock.",
+  "name": "PastePaw Shell Helper",
+  "description": "Generic GNOME Shell 50 helper for clipboard, paste/key injection, focus restoration, window docking, and global hotkeys.",
   "shell-version": [
     "50"
   ],
-  "version": 1
+  "version": 2
 }

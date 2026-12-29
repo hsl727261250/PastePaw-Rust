@@ -11,7 +11,7 @@ use gpui::{
     div, fill, point, prelude::*, px, relative, size,
 };
 
-use crate::core::clipboard;
+use crate::core::clipboard::{self, ReadOutcome, WriteOutcome};
 use crate::ui::shared::theme::ThemeTokens;
 
 pub type InputTextCallback = Arc<dyn Fn(&str, &mut Window, &mut App) + 'static>;
@@ -274,22 +274,38 @@ impl TextInput {
                 "c" => {
                     if !self.selected_range.is_empty() {
                         let text = self.content[self.selected_range.clone()].to_string();
-                        clipboard::mark_self_write_text(&text);
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        if matches!(clipboard::write_text(&text), WriteOutcome::UseGpui) {
+                            clipboard::mark_self_write_text(&text);
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        }
                     }
                     cx.stop_propagation();
                 }
                 "x" => {
                     if !self.selected_range.is_empty() {
                         let text = self.content[self.selected_range.clone()].to_string();
-                        clipboard::mark_self_write_text(&text);
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                        self.replace_text_in_range(None, "", window, cx);
+                        let copied = match clipboard::write_text(&text) {
+                            WriteOutcome::Handled(ok) => ok,
+                            WriteOutcome::UseGpui => {
+                                clipboard::mark_self_write_text(&text);
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                true
+                            }
+                        };
+                        if copied {
+                            self.replace_text_in_range(None, "", window, cx);
+                        }
                     }
                     cx.stop_propagation();
                 }
                 "v" => {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let text = match clipboard::read_text() {
+                        ReadOutcome::Handled(text) => text,
+                        ReadOutcome::UseGpui => {
+                            cx.read_from_clipboard().and_then(|item| item.text())
+                        }
+                    };
+                    if let Some(text) = text {
                         let single_line = sanitize_single_line(&text);
                         self.replace_text_in_range(None, &single_line, window, cx);
                     }

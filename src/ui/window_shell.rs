@@ -37,6 +37,20 @@ pub const NOTICE_APP_ID: &str = "pastepaw-rust-notice";
 /// Display title shared by the Settings window header and native titlebar.
 pub(super) const SETTINGS_TITLE: &str = "PastePaw Settings";
 
+/// Register the bottom history panel dock rule with the platform shell helper (no-op on Windows).
+pub fn register_panel() {
+    #[cfg(target_os = "linux")]
+    {
+        linux_shell::register_panel();
+    }
+
+    #[cfg(target_os = "windows")]
+    {}
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+}
+
 /// Build the target platform's GPUI `WindowOptions` for the bottom history panel.
 pub fn window_options(cx: &App) -> WindowOptions {
     #[cfg(target_os = "linux")]

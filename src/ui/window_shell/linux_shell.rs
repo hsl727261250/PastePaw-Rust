@@ -1,16 +1,21 @@
 //! Blocking D-Bus client for the GNOME Shell 50 helper extension (`org.pastepaw.ShellHelper`).
 //!
-//! All calls degrade cleanly to `None` / no-op when the extension is absent or disabled,
-//! letting the window shell fall back to plain GPUI `open_window` / `remove_window` behavior.
+//! Registers PastePaw's bottom-dock rule on startup (`WindowDock.RegisterWindow`),
+//! prepares panel opens (`WindowDock.PrepareOpen`), and restores focus (`Focus.RestoreFocus`).
 
 use std::sync::{Mutex, OnceLock};
 
 use gpui::{Bounds, Pixels, point, px, size};
 use zbus::blocking::Connection;
 
+use super::APP_ID;
+use crate::ui::shared::layout;
+
 const BUS_NAME: &str = "org.pastepaw.ShellHelper";
 const OBJECT_PATH: &str = "/org/pastepaw/ShellHelper";
-const INTERFACE: &str = "org.pastepaw.ShellHelper";
+const WINDOW_DOCK_INTERFACE: &str = "org.pastepaw.ShellHelper.WindowDock";
+const FOCUS_INTERFACE: &str = "org.pastepaw.ShellHelper.Focus";
+const DOCK_EDGE_BOTTOM: &str = "bottom";
 
 fn session_connection() -> Option<Connection> {
     static CONN: OnceLock<Mutex<Option<Connection>>> = OnceLock::new();
@@ -32,15 +37,27 @@ fn session_connection() -> Option<Connection> {
 }
 
 fn log_call_error(method: &str, err: &zbus::Error) {
-    let msg = err.to_string();
-    // Stay quiet when the optional GNOME Shell helper extension is simply not running.
-    if msg.contains("ServiceUnknown") || msg.contains("NameHasNoOwner") {
-        return;
-    }
     eprintln!("pastepaw-rust: ShellHelper.{method} failed: {err}");
 }
 
-/// Pre-register an upcoming history panel window by PID, capture previous focus,
+/// Register the bottom history panel geometry with `WindowDock`.
+pub(super) fn register_panel() {
+    let Some(conn) = session_connection() else {
+        return;
+    };
+    let height = layout::PANEL_HEIGHT.round() as i32;
+    if let Err(err) = conn.call_method(
+        Some(BUS_NAME),
+        OBJECT_PATH,
+        Some(WINDOW_DOCK_INTERFACE),
+        "RegisterWindow",
+        &(APP_ID, height, DOCK_EDGE_BOTTOM),
+    ) {
+        log_call_error("WindowDock.RegisterWindow", &err);
+    }
+}
+
+/// Pre-register an upcoming history panel window by `(app_id, pid)`, capture previous focus,
 /// and fetch the active monitor's logical work area `(x, y, width, height)`.
 pub(super) fn prepare_open() -> Option<Bounds<Pixels>> {
     let conn = session_connection()?;
@@ -48,20 +65,20 @@ pub(super) fn prepare_open() -> Option<Bounds<Pixels>> {
     let reply = match conn.call_method(
         Some(BUS_NAME),
         OBJECT_PATH,
-        Some(INTERFACE),
+        Some(WINDOW_DOCK_INTERFACE),
         "PrepareOpen",
-        &(pid,),
+        &(APP_ID, pid),
     ) {
         Ok(reply) => reply,
         Err(err) => {
-            log_call_error("PrepareOpen", &err);
+            log_call_error("WindowDock.PrepareOpen", &err);
             return None;
         }
     };
     let (x, y, width, height): (i32, i32, i32, i32) = match reply.body().deserialize() {
         Ok(rect) => rect,
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to decode ShellHelper.PrepareOpen reply: {err}");
+            eprintln!("pastepaw-rust: failed to decode WindowDock.PrepareOpen reply: {err}");
             return None;
         }
     };
@@ -82,10 +99,10 @@ pub(super) fn restore_focus() {
     if let Err(err) = conn.call_method(
         Some(BUS_NAME),
         OBJECT_PATH,
-        Some(INTERFACE),
+        Some(FOCUS_INTERFACE),
         "RestoreFocus",
         &(),
     ) {
-        log_call_error("RestoreFocus", &err);
+        log_call_error("Focus.RestoreFocus", &err);
     }
 }
