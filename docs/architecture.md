@@ -45,35 +45,37 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
 ├── src/
 │   ├── lib.rs                       # Exports `core` and `ui`
 │   ├── main.rs                      # Single-instance guard + `QuitMode::Explicit` entrypoint coordinating `HistoryStore` (startup load / manual save), tray, history, and settings windows
+│   ├── core.rs                      # HistoryStore facade (default ClipList + lazy Folders + manual save)
 │   ├── core/                        # Clipboard history management core (capability-partitioned)
-│   │   ├── mod.rs                   # HistoryStore facade (default ClipList + lazy Folders + manual save)
-│   │   ├── clip/mod.rs              # Clip, ClipId, ClipKind, ContentHash (MD5), TimestampMs, ClipList
-│   │   ├── folder/mod.rs            # FolderId, FolderMeta, Folder (lazy load state + Option<ClipList>)
-│   │   ├── search/mod.rs            # SearchIndex (lowercased text, trim, phrase/word memmem + bounded subsequence)
-│   │   └── file_io/                 # ~/.pastepaw-rust/history/ paths, atomic JSONL rewrite, immediate PNG write & orphan scan
+│   │   ├── clip.rs                  # Clip, ClipId, ClipKind, ContentHash (MD5), TimestampMs, ClipList
+│   │   ├── folder.rs                # FolderId, FolderMeta, Folder (lazy load state + Option<ClipList>)
+│   │   ├── search.rs                # SearchIndex (lowercased text, trim, phrase/word memmem + bounded subsequence)
+│   │   ├── file_io.rs               # ~/.pastepaw-rust/history/ paths, atomic JSONL rewrite, immediate PNG write & orphan scan
+│   │   └── file_io/
+│   ├── ui.rs
 │   └── ui/
+        ├── single_instance.rs       # AcquireResult, NoticeSpec/NoticeView, `acquire()`, `show_notice()`
         ├── single_instance/         # Per-session single-instance lock & GPUI startup notice dialog
-        │   ├── mod.rs               # AcquireResult, NoticeSpec/NoticeView, `acquire()`, `show_notice()`
         │   ├── linux.rs             # `File::try_lock()` on `$XDG_RUNTIME_DIR/pastepaw-rust.lock`
         │   └── windows.rs           # Win32 `CreateMutexW` (`Local\pastepaw-rust-single-instance`)
+        ├── tray.rs                  # TrayEvent, menu labels/IDs, icon selection, `spawn()`
         ├── tray/                    # System tray icon + context menu context
-        │   ├── mod.rs               # TrayEvent, menu labels/IDs, icon selection, `spawn()`
         │   ├── linux.rs             # Pure-Rust `zbus` StatusNotifierItem + DBusMenu + portal theme watch
         │   └── windows.rs           # Win32 `Shell_NotifyIconW` + popup menu + `TaskbarCreated` re-add + double-click timer
+        ├── hotkey.rs                # HotkeyEvent, HotkeyHandle (`repair`/`release`), `spawn()`
         ├── hotkey/                  # Global `Win+V` / `Super+V` hotkey context
-        │   ├── mod.rs               # HotkeyEvent, HotkeyHandle (`repair`/`release`), `spawn()`
         │   ├── linux.rs             # `zbus` client for `ShellHelper.{RepairHotkey,HotkeyActivated}`
         │   └── windows.rs           # `RegisterHotKey(MOD_WIN | MOD_NOREPEAT, 'V')` + registry/Explorer repair flow
+        ├── paste.rs                 # `send_paste()`
         ├── paste/                   # `Shift+Insert` paste injection context
-        │   ├── mod.rs               # `send_paste()`
         │   ├── linux.rs             # `zbus` client for `ShellHelper.SendPaste` (Clutter virtual keyboard)
         │   └── windows.rs           # Win32 `SendInput` (`VK_SHIFT` + extended `VK_INSERT`) after focus leaves process
+        ├── settings.rs
         ├── settings/                # Application configuration window + AI settings context
-        │   ├── mod.rs
         │   ├── settings_view.rs     # Minimal singleton placeholder window (`app_id = "pastepaw-rust-settings"`)
         │   └── ai_settings_modal.rs # AI endpoint settings component (moved from history overlays)
+        ├── history.rs
         ├── history/                 # Bottom clipboard history panel context
-        │   ├── mod.rs
         │   ├── main_view.rs         # Root horizontal panel view backed by `Entity<HistoryStore>`
         │   ├── control_bar.rs       # Inline search, partition pills, and folder actions
         │   ├── clip_list.rs         # Horizontal clip strip (empty / search / error states)
@@ -81,16 +83,16 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
         │   ├── context_menu.rs      # Floating clip and custom-folder context menus
         │   ├── text_input.rs        # Shared single-line input with IME support
         │   └── actions.rs           # History panel keyboard actions
+        ├── ai.rs
         ├── ai/                      # Ask AI dialog/overlay context
-        │   ├── mod.rs
         │   └── ai_panel.rs          # Ask AI overlay panel
+        ├── shared.rs
         ├── shared/                  # Cross-context UI primitives
-        │   ├── mod.rs
         │   ├── theme.rs             # ThemeTokens and color helpers
         │   ├── layout.rs            # Panel, card, and settings window metrics
         │   └── icons.rs             # Embedded app/tray PNGs from `dependencies/assets/icons/` and runtime SVGs from `dependencies/assets/material-symbols-rounded/`
+        ├── window_shell.rs          # APP_ID, SETTINGS_APP_ID, NOTICE_APP_ID, window_options, restore_focus, settings_window_options, notice_window_options, frame_panel, frame_settings, frame_notice
         └── window_shell/            # Cross-platform GPUI window-shell seam
-            ├── mod.rs               # APP_ID, SETTINGS_APP_ID, NOTICE_APP_ID, window_options, restore_focus, settings_window_options, notice_window_options, frame_panel, frame_settings, frame_notice
             ├── linux.rs             # Bottom-dock opaque history panel & centered settings window with CSD header bar
             ├── linux_shell.rs       # `#[cfg(target_os = "linux")]` blocking `zbus` client for `org.pastepaw.ShellHelper`
             ├── windows.rs           # Bottom-dock popup history panel & centered opaque settings window
