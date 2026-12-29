@@ -38,4 +38,26 @@ _Avoid_: Shortcut (reserve "hotkey" for toggling PastePaw)
 A user prompt paired with a selected text **Clip**'s content, sent to an OpenAI-compatible endpoint to produce an answer.
 _Avoid_: Job, command
 
+## History Panel UI
+
+**Control Bar**:
+The top horizontal strip of the history panel holding search, the scrollable row of **Folder Pill**s, inline folder input, and add/more action buttons.
+_Avoid_: Header bar, toolbar, tab bar
+
+**Folder Pill**:
+The rounded-full button representing **Default History** or a **Folder** inside the **Control Bar**, colored deterministically from the web-safe palette (slate for **Default History**).
+_Avoid_: Folder button, folder tab, badge, chip
+
+**Pill Slot**:
+The interactive wrapper around each **Folder Pill** that handles hover, click, and context-menu events, provides spacing between pills, and anchors the **Active Indicator**.
+_Avoid_: Folder background, pill container, button margin box
+
+**Focus Border**:
+The crisp white border drawn on the selected **Folder Pill** to highlight the active partition without adding an outer tinted background or persistent glow.
+_Avoid_: Focus halo, outer ring, glow
+
+**Active Indicator**:
+The thin, top-rounded bar anchored to the bottom center of the selected **Pill Slot** in a slightly darkened shade of the **Folder Pill**'s color (Material Design tabs style), inset inside the pill's rounded ends rather than matching full pill width.
+_Avoid_: Underline, bottom border, highlight strip
+
 > Deferred: **Clip** editing, Rich Text (HTML/RTF), Ghost Clip, Ignored App, Retention Policy UI, automatic background saving, persisted AI annotations, multi-theme switching, i18n, updater.

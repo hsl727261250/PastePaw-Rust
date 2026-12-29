@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnimationExt, AnyElement, App, BoxShadow, Entity, FontWeight, Hsla, MouseButton, Pixels,
-    Point, SpringAnimation, SpringConfig, Window, div, linear_color_stop, linear_gradient,
-    prelude::*, px, rgba, svg, white,
+    Point, SpringAnimation, SpringConfig, Window, div, prelude::*, px, rgba, svg, white,
 };
 
 use crate::core::{FolderId, PartitionTarget};
@@ -268,14 +267,14 @@ impl<'a> ControlBar<'a> {
                 ..base_bg
             };
             let base_border: Hsla = if is_active {
-                white().opacity(0.95)
+                white()
             } else if is_default {
                 self.theme.pill_all_ring.into()
             } else {
                 white().opacity(0.0)
             };
             let hover_border = if is_active {
-                white().opacity(0.99)
+                white()
             } else if is_default {
                 light_border
             } else {
@@ -291,7 +290,7 @@ impl<'a> ControlBar<'a> {
                 .px(px(20.0))
                 .py(px(5.0))
                 .rounded_full()
-                .border(px(if is_active { 1.5 } else { 1.0 }))
+                .border(px(if is_active { 2.0 } else { 1.0 }))
                 .whitespace_nowrap()
                 .text_size(px(13.0))
                 .text_color(pill_text_color)
@@ -319,7 +318,6 @@ impl<'a> ControlBar<'a> {
                 move |el, t| {
                     let t_clamped = t.clamp(0.0, 1.0);
                     let shadow_color = theme::lerp_hsla(soft_shadow, strong_shadow, t_clamped);
-                    let active_glow: f32 = if is_active { 0.55 } else { 0.0 };
                     el.top(px(-1.5 * t))
                         .bg(theme::lerp_hsla(base_bg, hover_bg, t_clamped))
                         .border_color(theme::lerp_hsla(base_border, hover_border, t_clamped))
@@ -329,9 +327,9 @@ impl<'a> ControlBar<'a> {
                             BoxShadow::new(
                                 px(0.0),
                                 px(0.0),
-                                base_bg.opacity(active_glow.max(0.32 * t_clamped)),
+                                base_bg.opacity(0.32 * t_clamped),
                             )
-                            .blur_radius(px(if is_active { 10.0 } else { 6.0 * t_clamped })),
+                            .blur_radius(px(6.0 * t_clamped)),
                         ])
                 },
             );
@@ -341,9 +339,7 @@ impl<'a> ControlBar<'a> {
                 .relative()
                 .flex_shrink_0()
                 .px(px(9.0))
-                .py(px(7.0))
-                .rounded_xl()
-                .overflow_hidden()
+                .py(px(4.0))
                 .cursor_pointer()
                 .on_hover(move |hovered, window, cx| {
                     on_hover(ControlBarEvent::Hover(target.clone(), *hovered), window, cx);
@@ -354,62 +350,20 @@ impl<'a> ControlBar<'a> {
                 });
 
             if is_active {
-                let edge_transparent = white().opacity(0.0);
-                let edge_white = white();
-                slot = slot
-                    .bg(base_bg.opacity(0.28))
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(13.0))
-                            .bg(linear_gradient(
-                                0.0,
-                                linear_color_stop(edge_transparent, 0.0),
-                                linear_color_stop(edge_white, 1.0),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(13.0))
-                            .bg(linear_gradient(
-                                180.0,
-                                linear_color_stop(edge_transparent, 0.0),
-                                linear_color_stop(edge_white, 1.0),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left_0()
-                            .w(px(16.0))
-                            .bg(linear_gradient(
-                                270.0,
-                                linear_color_stop(edge_transparent, 0.0),
-                                linear_color_stop(edge_white, 1.0),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right_0()
-                            .w(px(16.0))
-                            .bg(linear_gradient(
-                                90.0,
-                                linear_color_stop(edge_transparent, 0.0),
-                                linear_color_stop(edge_white, 1.0),
-                            )),
-                    );
+                let indicator_color = Hsla {
+                    l: (base_bg.l - if is_light_pill { 0.18 } else { 0.08 }).max(0.08),
+                    ..base_bg
+                };
+                slot = slot.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left(px(17.0))
+                        .right(px(17.0))
+                        .h(px(2.0))
+                        .rounded_t(px(2.0))
+                        .bg(indicator_color),
+                );
             }
 
             if let PartitionTarget::Folder(folder_id) = &pill.target {
