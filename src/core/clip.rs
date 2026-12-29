@@ -1,5 +1,6 @@
 //! Single-clip entities and reusable per-partition `ClipList` storage.
 
+use std::cmp::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use md5::{Digest, Md5};
@@ -87,6 +88,8 @@ pub struct Clip {
     pub image_size_bytes: Option<u64>,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default)]
+    pub pinned_at: Option<TimestampMs>,
     pub created_at: TimestampMs,
 }
 
@@ -104,6 +107,7 @@ impl Clip {
             image_path: None,
             image_size_bytes: None,
             pinned: false,
+            pinned_at: None,
             created_at,
         }
     }
@@ -125,9 +129,18 @@ impl Clip {
             image_path,
             image_size_bytes: Some(image_size_bytes),
             pinned: false,
+            pinned_at: None,
             created_at,
         }
     }
+}
+
+/// Default display order: pinned first (most recently pinned first), then newest `created_at`.
+pub(crate) fn cmp_display_order(a: &Clip, b: &Clip) -> Ordering {
+    b.pinned
+        .cmp(&a.pinned)
+        .then_with(|| b.pinned_at.cmp(&a.pinned_at))
+        .then_with(|| b.created_at.cmp(&a.created_at))
 }
 
 /// Single-partition in-memory clip collection with a paired lowercase `SearchIndex`.
@@ -189,11 +202,7 @@ impl ClipList {
 
     pub fn ordered_clips(&self) -> Vec<&Clip> {
         let mut refs: Vec<&Clip> = self.clips.iter().collect();
-        refs.sort_unstable_by(|a, b| {
-            b.pinned
-                .cmp(&a.pinned)
-                .then_with(|| b.created_at.cmp(&a.created_at))
-        });
+        refs.sort_unstable_by(|a, b| cmp_display_order(a, b));
         refs
     }
 
@@ -265,14 +274,20 @@ impl ClipList {
         Some(removed)
     }
 
-    /// Updates `pinned` on the target clip. Returns `None` if not found, or
+    /// Updates `pinned` (and `pinned_at`) on the target clip. Returns `None` if not found, or
     /// `Some(evicted_image_hashes)` if found (unpinning may trigger eviction when capped).
-    pub fn set_pinned(&mut self, id: &ClipId, pinned: bool) -> Option<Vec<ContentHash>> {
+    pub fn set_pinned(
+        &mut self,
+        id: &ClipId,
+        pinned: bool,
+        now: TimestampMs,
+    ) -> Option<Vec<ContentHash>> {
         let idx = self.clips.iter().position(|c| &c.id == id)?;
         if self.clips[idx].pinned == pinned {
             return Some(Vec::new());
         }
         self.clips[idx].pinned = pinned;
+        self.clips[idx].pinned_at = pinned.then_some(now);
         self.dirty = true;
         let evicted = if !pinned {
             self.evict_overflow()

@@ -118,7 +118,7 @@ impl HistoryStore {
         Ok(())
     }
 
-    /// Returns clips in the selected partition ordered by `pinned DESC, created_at DESC`.
+    /// Returns clips in the selected partition ordered by `pinned DESC, pinned_at DESC, created_at DESC`.
     pub fn clips_in(&mut self, target: &PartitionTarget) -> io::Result<Vec<&Clip>> {
         match target {
             PartitionTarget::Default => Ok(self.default.ordered_clips()),
@@ -194,15 +194,16 @@ impl HistoryStore {
         target: &PartitionTarget,
         clip_id: &ClipId,
         pinned: bool,
+        now: TimestampMs,
     ) -> io::Result<bool> {
         let evicted = match target {
-            PartitionTarget::Default => self.default.set_pinned(clip_id, pinned),
+            PartitionTarget::Default => self.default.set_pinned(clip_id, pinned, now),
             PartitionTarget::Folder(folder_id) => {
                 self.ensure_folder_loaded(folder_id)?;
                 self.find_folder_mut(folder_id)?
                     .clips_mut()
                     .expect("folder was just loaded")
-                    .set_pinned(clip_id, pinned)
+                    .set_pinned(clip_id, pinned, now)
             }
         };
 
@@ -480,7 +481,11 @@ mod tests {
         assert_eq!(store.default_clips()[0].source_app, "Terminal");
 
         // Pin the oldest clip, then insert 1001 more unpinned clips.
-        assert!(store.set_pinned(&PartitionTarget::Default, &id1, true).unwrap());
+        assert!(
+            store
+                .set_pinned(&PartitionTarget::Default, &id1, true, TimestampMs(50))
+                .unwrap()
+        );
         for i in 0..=DEFAULT_MAX_UNPINNED {
             store.add_text(format!("clip-{i}"), "Code".into(), TimestampMs(100 + i as i64));
         }
@@ -656,6 +661,63 @@ mod tests {
             .search(&PartitionTarget::Default, "zzqxj_nomatch")
             .unwrap();
         assert!(miss.is_empty());
+    }
+
+    #[test]
+    fn pinned_clips_order_by_most_recently_pinned_first() {
+        let tmp = TempHistoryDir::new();
+        let mut store = HistoryStore::open(tmp.paths()).unwrap();
+
+        let old = store.add_text("old".into(), "Code".into(), TimestampMs(10));
+        let mid = store.add_text("mid".into(), "Code".into(), TimestampMs(20));
+        let new = store.add_text("new".into(), "Code".into(), TimestampMs(30));
+
+        // Pin `new` first, then `old` -> `old` must appear before `new`.
+        assert!(
+            store
+                .set_pinned(&PartitionTarget::Default, &new, true, TimestampMs(100))
+                .unwrap()
+        );
+        assert!(
+            store
+                .set_pinned(&PartitionTarget::Default, &old, true, TimestampMs(200))
+                .unwrap()
+        );
+        let ids: Vec<ClipId> = store
+            .clips_in(&PartitionTarget::Default)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id.clone())
+            .collect();
+        assert_eq!(ids, vec![old.clone(), new.clone(), mid.clone()]);
+
+        let search_ids: Vec<ClipId> = store
+            .search(&PartitionTarget::Default, " ")
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id.clone())
+            .collect();
+        assert_eq!(search_ids, ids);
+
+        // Unpinning `old` clears `pinned_at` while preserving original `created_at` (10).
+        assert!(
+            store
+                .set_pinned(&PartitionTarget::Default, &old, false, TimestampMs(300))
+                .unwrap()
+        );
+        let ids_after_unpin: Vec<ClipId> = store
+            .clips_in(&PartitionTarget::Default)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id.clone())
+            .collect();
+        assert_eq!(ids_after_unpin, vec![new, mid, old]);
+
+        // Legacy JSONL clip with `pinned: true` and no `pinned_at` deserializes cleanly.
+        let legacy_json = r#"{"id":"legacy","kind":"text","content":"x","content_len":1,"content_hash":"9dd4e461268c8034f5c8564e155c67a6","source_app":"Code","image_path":null,"image_size_bytes":null,"pinned":true,"created_at":5}"#;
+        let legacy: Clip = serde_json::from_str(legacy_json).unwrap();
+        assert!(legacy.pinned);
+        assert_eq!(legacy.pinned_at, None);
     }
 
     #[test]

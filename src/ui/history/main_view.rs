@@ -12,8 +12,8 @@ use crate::ui::ai::AiPanel;
 use crate::ui::history::clip_card::{ClipCardEvent, ClipEntry};
 use crate::ui::history::clip_list::{ClipList, ClipListState, EmptyState};
 use crate::ui::history::context_menu::{
-    ActiveMenu, ClipContextMenu, ClipContextMenuState, ClipMenuEvent, FolderContextMenu,
-    FolderContextMenuState, FolderMenuAction, FolderMenuEvent, MenuAction,
+    ActiveMenu, ClipContextMenu, ClipContextMenuState, ClipMenuEvent, ClipSubmenu,
+    FolderContextMenu, FolderContextMenuState, FolderMenuAction, FolderMenuEvent, MenuAction,
 };
 use crate::ui::history::control_bar::{
     ControlBar, ControlBarEvent, ControlHoverTarget, FolderPill,
@@ -432,6 +432,12 @@ impl MainView {
         cx.notify();
     }
 
+    fn has_custom_folders(&self) -> bool {
+        self.folders
+            .iter()
+            .any(|pill| matches!(pill.target, PartitionTarget::Folder(_)))
+    }
+
     fn open_clip_menu(
         &mut self,
         clip_id: ClipId,
@@ -440,9 +446,16 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let clip_pinned = self
+            .clip_list
+            .find(&clip_id)
+            .is_some_and(|entry| entry.clip.pinned);
         self.clip_list.selected_clip_id = Some(clip_id.clone());
         self.menu = Some(ActiveMenu::Clip(ClipContextMenuState::new(
-            clip_id, clip_kind, position,
+            clip_id,
+            clip_kind,
+            clip_pinned,
+            position,
         )));
         self.focus_handle.focus(window, cx);
         cx.notify();
@@ -504,13 +517,22 @@ impl MainView {
     fn handle_clip_menu_event(&mut self, event: ClipMenuEvent, cx: &mut Context<Self>) {
         match event {
             ClipMenuEvent::Dismiss => self.close_menu(cx),
-            ClipMenuEvent::SubmenuOpen(open) => {
-                if let Some(ActiveMenu::Clip(menu)) = self.menu.as_mut()
-                    && menu.clip_kind == ClipKind::Text
-                    && menu.ai_submenu_open != open
-                {
-                    menu.ai_submenu_open = open;
-                    cx.notify();
+            ClipMenuEvent::SubmenuOpen(submenu) => {
+                let has_custom_folders = self.has_custom_folders();
+                if let Some(ActiveMenu::Clip(menu)) = self.menu.as_mut() {
+                    let next = match submenu {
+                        Some(ClipSubmenu::MoveTo) if has_custom_folders => {
+                            Some(ClipSubmenu::MoveTo)
+                        }
+                        Some(ClipSubmenu::AiAnalyze) if menu.clip_kind == ClipKind::Text => {
+                            Some(ClipSubmenu::AiAnalyze)
+                        }
+                        _ => None,
+                    };
+                    if menu.open_submenu != next {
+                        menu.open_submenu = next;
+                        cx.notify();
+                    }
                 }
             }
             ClipMenuEvent::Action(action) => {
@@ -524,6 +546,50 @@ impl MainView {
                     MenuAction::Copy => {
                         self.copy_clip_with_feedback(menu.clip_id, cx);
                         return;
+                    }
+                    MenuAction::Pin => {
+                        let partition = self.selected_partition.clone();
+                        let clip_id = menu.clip_id;
+                        let next_pinned = !menu.clip_pinned;
+                        let updated = self
+                            .store
+                            .update(cx, |store, _| {
+                                store.set_pinned(
+                                    &partition,
+                                    &clip_id,
+                                    next_pinned,
+                                    TimestampMs::now(),
+                                )
+                            });
+                        match updated {
+                            Ok(true) => self.refresh_from_store(None, cx),
+                            Ok(false) => {}
+                            Err(err) => {
+                                eprintln!(
+                                    "pastepaw-rust: failed to update pin state for clip {}: {err}",
+                                    clip_id.0
+                                );
+                            }
+                        }
+                    }
+                    MenuAction::MoveTo(target_folder_id) => {
+                        let removed_index = self.clip_list.index_of(&menu.clip_id);
+                        let from = self.selected_partition.clone();
+                        let to = PartitionTarget::Folder(target_folder_id.clone());
+                        let clip_id = menu.clip_id;
+                        let moved = self.store.update(cx, |store, _| {
+                            store.move_clip(&from, &to, &clip_id, TimestampMs::now())
+                        });
+                        match moved {
+                            Ok(true) => self.refresh_from_store(removed_index, cx),
+                            Ok(false) => {}
+                            Err(err) => {
+                                eprintln!(
+                                    "pastepaw-rust: failed to move clip {} to folder {}: {err}",
+                                    clip_id.0, target_folder_id.0
+                                );
+                            }
+                        }
                     }
                     MenuAction::Delete => {
                         let removed_index = self.clip_list.index_of(&menu.clip_id);
@@ -551,7 +617,6 @@ impl MainView {
                             is_loading: false,
                         };
                     }
-                    MenuAction::Edit | MenuAction::Pin => {}
                 }
                 cx.notify();
             }
@@ -861,6 +926,14 @@ impl Render for MainView {
         match &self.menu {
             None => {}
             Some(ActiveMenu::Clip(menu_state)) => {
+                let move_folders: Vec<(FolderId, String)> = self
+                    .folders
+                    .iter()
+                    .filter_map(|pill| match &pill.target {
+                        PartitionTarget::Folder(id) => Some((id.clone(), pill.name.clone())),
+                        PartitionTarget::Default => None,
+                    })
+                    .collect();
                 let weak_menu = cx.weak_entity();
                 let on_event = Arc::new(
                     move |event: ClipMenuEvent, _window: &mut Window, cx: &mut gpui::App| {
@@ -872,6 +945,7 @@ impl Render for MainView {
                 panel = panel.child(
                     ClipContextMenu {
                         state: menu_state,
+                        move_folders: &move_folders,
                         viewport: window.viewport_size(),
                         on_event,
                         theme: self.theme,

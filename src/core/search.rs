@@ -2,7 +2,7 @@
 
 use memchr::memmem;
 
-use crate::core::clip::Clip;
+use crate::core::clip::{Clip, cmp_display_order};
 
 #[derive(Debug, Clone)]
 pub struct SearchEntry {
@@ -58,11 +58,7 @@ impl SearchIndex {
         let trimmed = query.trim();
         if trimmed.is_empty() {
             let mut refs: Vec<&Clip> = clips.iter().collect();
-            refs.sort_unstable_by(|a, b| {
-                b.pinned
-                    .cmp(&a.pinned)
-                    .then_with(|| b.created_at.cmp(&a.created_at))
-            });
+            refs.sort_unstable_by(|a, b| cmp_display_order(a, b));
             return refs;
         }
 
@@ -103,6 +99,7 @@ impl SearchIndex {
             b.pinned
                 .cmp(&a.pinned)
                 .then_with(|| sb.cmp(sa))
+                .then_with(|| b.pinned_at.cmp(&a.pinned_at))
                 .then_with(|| b.created_at.cmp(&a.created_at))
         });
 

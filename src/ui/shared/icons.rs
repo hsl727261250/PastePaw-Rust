@@ -121,6 +121,9 @@ pub const CLOSE: &[u8] =
 pub const CHEVRON_RIGHT: &[u8] =
     include_bytes!("../../../dependencies/assets/material-symbols-rounded/chevron_right.svg");
 
+pub const KEEP: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/keep.svg");
+
 pub const PRIORITY_HIGH: &[u8] =
     include_bytes!("../../../dependencies/assets/material-symbols-rounded/priority_high.svg");
 

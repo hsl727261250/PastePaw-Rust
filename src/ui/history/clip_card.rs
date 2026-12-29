@@ -61,6 +61,17 @@ impl<'a> ClipCard<'a> {
         let clip = &self.entry.clip;
         let source_label = self.entry.source_label();
         let header_color = theme::app_header_color(source_label);
+        let is_light_header = theme::is_light_background(header_color);
+        let header_ink = if is_light_header {
+            self.theme.header_ink
+        } else {
+            self.theme.pill_text
+        };
+        let header_hover_bg = if is_light_header {
+            rgba(0x0000001a)
+        } else {
+            rgba(0xffffff2e)
+        };
         let app_title = source_label.to_uppercase();
         let border_width = if self.is_selected { 2.0 } else { 1.0 };
         let inner_radius = layout::CARD_RADIUS - border_width;
@@ -142,7 +153,7 @@ impl<'a> ClipCard<'a> {
             .h(px(20.0))
             .rounded_md()
             .cursor_pointer()
-            .hover(|style| style.bg(rgba(0x0000001a)))
+            .hover(move |style| style.bg(header_hover_bg))
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
             })
@@ -154,7 +165,7 @@ impl<'a> ClipCard<'a> {
                 svg()
                     .data(copy_icon)
                     .size(px(13.0))
-                    .text_color(self.theme.header_ink),
+                    .text_color(header_ink),
             )
             .with_spring(
                 ("clip-copy-spring", self.index),
@@ -179,7 +190,7 @@ impl<'a> ClipCard<'a> {
                     .data(icons::app_icon_svg(self.entry.app_icon))
                     .size(px(14.0))
                     .flex_shrink_0()
-                    .text_color(self.theme.header_ink),
+                    .text_color(header_ink),
             )
             .child(
                 div()
@@ -189,10 +200,49 @@ impl<'a> ClipCard<'a> {
                     .text_ellipsis()
                     .text_size(px(11.0))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(self.theme.header_ink)
+                    .text_color(header_ink)
                     .child(app_title),
             )
             .child(copy_button);
+
+        let card_bg = if clip.pinned {
+            self.theme.pinned_card_bg
+        } else {
+            self.theme.card_bg
+        };
+        let card_fade_top = if clip.pinned {
+            self.theme.pinned_card_fade_top
+        } else {
+            self.theme.card_fade_top
+        };
+        let card_fade_bottom = if clip.pinned {
+            self.theme.pinned_card_fade_bottom
+        } else {
+            self.theme.card_fade_bottom
+        };
+
+        let mut footer_row = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(4.0))
+            .px(px(12.0))
+            .py(px(6.0))
+            .rounded_b(px(inner_radius))
+            .bg(card_bg)
+            .text_size(px(11.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(self.theme.text_subtle);
+
+        if clip.pinned {
+            footer_row = footer_row.child(
+                svg()
+                    .data(icons::KEEP)
+                    .size(px(13.0))
+                    .flex_shrink_0()
+                    .text_color(self.theme.pinned_accent),
+            );
+        }
 
         let body = div()
             .flex()
@@ -200,7 +250,7 @@ impl<'a> ClipCard<'a> {
             .flex_1()
             .overflow_hidden()
             .rounded_b(px(inner_radius))
-            .bg(self.theme.card_bg)
+            .bg(card_bg)
             .child(
                 div()
                     .relative()
@@ -216,33 +266,24 @@ impl<'a> ClipCard<'a> {
                             .h(px(layout::FOOTER_FADE_HEIGHT))
                             .bg(linear_gradient(
                                 180.0,
-                                linear_color_stop(self.theme.card_fade_top, 0.0),
-                                linear_color_stop(self.theme.card_fade_bottom, 1.0),
+                                linear_color_stop(card_fade_top, 0.0),
+                                linear_color_stop(card_fade_bottom, 1.0),
                             )),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .rounded_b(px(inner_radius))
-                    .bg(self.theme.card_bg)
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(self.theme.text_subtle)
-                    .child(footer),
-            );
+            .child(footer_row.child(footer));
 
         let base_border: Hsla = if self.is_selected {
             header_color
+        } else if clip.pinned {
+            self.theme.pinned_border.into()
         } else {
             self.theme.border.into()
         };
         let hover_border = if self.is_selected {
             header_color
+        } else if clip.pinned {
+            self.theme.pinned_accent.into()
         } else {
             header_color.opacity(0.9)
         };
@@ -257,7 +298,7 @@ impl<'a> ClipCard<'a> {
             .flex_col()
             .size_full()
             .rounded(px(layout::CARD_RADIUS))
-            .bg(self.theme.card_bg)
+            .bg(card_bg)
             .border(px(border_width))
             .active(|style| style.top(px(0.5)).opacity(0.96))
             .child(header)

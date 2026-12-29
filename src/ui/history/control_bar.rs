@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnimationExt, AnyElement, App, BoxShadow, Entity, FontWeight, Hsla, MouseButton, Pixels,
-    Point, SpringAnimation, SpringConfig, Window, div, prelude::*, px, rgba, svg, white,
+    Point, SpringAnimation, SpringConfig, Window, div, linear_color_stop, linear_gradient,
+    prelude::*, px, rgba, svg, white,
 };
 
 use crate::core::{FolderId, PartitionTarget};
@@ -216,10 +217,10 @@ impl<'a> ControlBar<'a> {
             .min_w_0()
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(0.0))
             .overflow_x_scroll()
             .overflow_y_hidden()
-            .py(px(5.0))
+            .py(px(1.0))
             .px(px(2.0));
 
         let soft_shadow: Hsla = self.theme.shadow_soft.into();
@@ -240,23 +241,45 @@ impl<'a> ControlBar<'a> {
             } else {
                 theme::folder_pill_color(&pill.name).into()
             };
-            let hover_bg = Hsla {
-                l: (base_bg.l + if is_default { 0.08 } else { 0.05 }).min(0.92),
+            let is_light_pill = !is_default && theme::is_light_background(base_bg);
+            let pill_text_color = if is_light_pill {
+                self.theme.header_ink
+            } else {
+                self.theme.pill_text
+            };
+            let count_color = if is_light_pill {
+                rgba(0x00000099)
+            } else {
+                rgba(0xffffffbf)
+            };
+            let hover_bg = if is_light_pill {
+                Hsla {
+                    l: (base_bg.l - 0.06).max(0.08),
+                    ..base_bg
+                }
+            } else {
+                Hsla {
+                    l: (base_bg.l + if is_default { 0.08 } else { 0.05 }).min(0.92),
+                    ..base_bg
+                }
+            };
+            let light_border = Hsla {
+                l: (base_bg.l + 0.16).min(0.95),
                 ..base_bg
             };
             let base_border: Hsla = if is_active {
-                white().opacity(0.92)
+                white().opacity(0.95)
             } else if is_default {
                 self.theme.pill_all_ring.into()
             } else {
                 white().opacity(0.0)
             };
             let hover_border = if is_active {
-                white().opacity(0.98)
+                white().opacity(0.99)
             } else if is_default {
-                base_bg.opacity(0.9)
+                light_border
             } else {
-                white().opacity(0.75)
+                white().opacity(0.85)
             };
 
             let mut button = div()
@@ -265,13 +288,13 @@ impl<'a> ControlBar<'a> {
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .px(px(15.0))
+                .px(px(20.0))
                 .py(px(5.0))
                 .rounded_full()
                 .border(px(if is_active { 1.5 } else { 1.0 }))
                 .whitespace_nowrap()
                 .text_size(px(13.0))
-                .text_color(self.theme.pill_text)
+                .text_color(pill_text_color)
                 .font_weight(if is_active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -285,7 +308,7 @@ impl<'a> ControlBar<'a> {
                     div()
                         .text_size(px(10.0))
                         .font_weight(FontWeight::NORMAL)
-                        .text_color(rgba(0xffffffbf))
+                        .text_color(count_color)
                         .child(count.to_string()),
                 );
             }
@@ -296,7 +319,7 @@ impl<'a> ControlBar<'a> {
                 move |el, t| {
                     let t_clamped = t.clamp(0.0, 1.0);
                     let shadow_color = theme::lerp_hsla(soft_shadow, strong_shadow, t_clamped);
-                    let active_glow: f32 = if is_active { 0.35 } else { 0.0 };
+                    let active_glow: f32 = if is_active { 0.55 } else { 0.0 };
                     el.top(px(-1.5 * t))
                         .bg(theme::lerp_hsla(base_bg, hover_bg, t_clamped))
                         .border_color(theme::lerp_hsla(base_border, hover_border, t_clamped))
@@ -308,14 +331,19 @@ impl<'a> ControlBar<'a> {
                                 px(0.0),
                                 base_bg.opacity(active_glow.max(0.32 * t_clamped)),
                             )
-                            .blur_radius(px(if is_active { 7.0 } else { 6.0 * t_clamped })),
+                            .blur_radius(px(if is_active { 10.0 } else { 6.0 * t_clamped })),
                         ])
                 },
             );
 
             let mut slot = div()
                 .id(("folder-pill-slot", index))
+                .relative()
                 .flex_shrink_0()
+                .px(px(9.0))
+                .py(px(7.0))
+                .rounded_xl()
+                .overflow_hidden()
                 .cursor_pointer()
                 .on_hover(move |hovered, window, cx| {
                     on_hover(ControlBarEvent::Hover(target.clone(), *hovered), window, cx);
@@ -324,6 +352,65 @@ impl<'a> ControlBar<'a> {
                     cx.stop_propagation();
                     on_click(ControlBarEvent::FolderClick(click_target.clone()), window, cx);
                 });
+
+            if is_active {
+                let edge_transparent = white().opacity(0.0);
+                let edge_white = white();
+                slot = slot
+                    .bg(base_bg.opacity(0.28))
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(13.0))
+                            .bg(linear_gradient(
+                                0.0,
+                                linear_color_stop(edge_transparent, 0.0),
+                                linear_color_stop(edge_white, 1.0),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(13.0))
+                            .bg(linear_gradient(
+                                180.0,
+                                linear_color_stop(edge_transparent, 0.0),
+                                linear_color_stop(edge_white, 1.0),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .w(px(16.0))
+                            .bg(linear_gradient(
+                                270.0,
+                                linear_color_stop(edge_transparent, 0.0),
+                                linear_color_stop(edge_white, 1.0),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right_0()
+                            .w(px(16.0))
+                            .bg(linear_gradient(
+                                90.0,
+                                linear_color_stop(edge_transparent, 0.0),
+                                linear_color_stop(edge_white, 1.0),
+                            )),
+                    );
+            }
 
             if let PartitionTarget::Folder(folder_id) = &pill.target {
                 let on_context_menu = self.on_event.clone();

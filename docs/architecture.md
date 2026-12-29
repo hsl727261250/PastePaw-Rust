@@ -6,9 +6,9 @@ Rewriting `/home/hsl/project/PastePaw` (Tauri 2 + React + Windows-only, GPL-3.0)
 
 The project implements the **GPUI UI layer**, desktop shell interactions, and local clipboard history management backed by `src/core::HistoryStore`:
 - Storage uses per-folder JSONL files and external MD5-named PNGs under `~/.pastepaw-rust/history/` (see [ADR-0001](adr/0001-jsonl-per-folder-storage.md)); `src/core/` implements clipboard history management, system clipboard monitoring (`src/core/clipboard/`), lazy folder loading, single-partition search, and manual save.
-- `MainView` shares a single `Entity<HistoryStore>` created in `src/main.rs` (hard startup load failures display a GPUI error dialog and exit `1`) and observes it for live updates when background clipboard capture arrives. Partition switching (`Default` and lazily-loaded **Folder**s), inline single-partition search (`Ctrl+F` or search icon), clip deletion, and **Folder** create/rename/delete run in memory and flush on tray **Save History**.
+- `MainView` shares a single `Entity<HistoryStore>` created in `src/main.rs` (hard startup load failures display a GPUI error dialog and exit `1`) and observes it for live updates when background clipboard capture arrives. Partition switching (`Default` and lazily-loaded **Folder**s), inline single-partition search (`Ctrl+F` or search icon), clip pinning/unpinning, moving clips to custom **Folder**s, clip deletion, and **Folder** create/rename/delete run in memory and flush on tray **Save History**.
 - System clipboard capture runs automatically on launch (`src/core/clipboard/{linux,windows}.rs`), ingesting images (`image/png` on Linux; registered `PNG` or `CF_DIBV5`/`CF_DIB` encoded to PNG on Windows), file URIs (`text/uri-list` / `CF_HDROP` as `file://` URIs), and plain text (verbatim non-empty, ignoring whitespace-only text, `Image > file:// URI > text` priority, fixed 20 MiB image / 2 MiB text limits, ignoring pre-existing clipboard contents on startup and skipping sensitive-hint filtering). `source_app` is captured immediately at event time, and **Self-Paste** / `TextInput` copy-cut writes are completely suppressed.
-- **Clip** pinning/editing, moving **Clip**s between **Folder**s, and AI requests are deferred.
+- **Clip** editing and AI requests are deferred.
 - Clip cards support **Copy** (context menu or header copy icon, keeping the panel open with a brief checkmark indicator), **Left-Click / Enter** auto-paste (writes clipboard, closes panel, calls `window_shell::restore_focus()`, and injects `Shift+Insert` / terminal `Ctrl+Shift+V` via `src/ui/paste/`), and **Left / Right** arrow navigation with automatic horizontal scrolling. On Ubuntu 26.04+ GNOME Wayland, **all** clipboard reads and writes (including `TextInput` `Ctrl+C/X/V`) go exclusively through `org.pastepaw.ShellHelper.Clipboard` (see [ADR-0002](adr/0002-gnome-shell-helper-standard-interface.md)); Windows 11 26H2+ continues using GPUI's clipboard API with `Self-Paste` hash suppression.
 - On Ubuntu 26.04+ GNOME Wayland, the `pastepaw-rust@local` extension (`org.pastepaw.ShellHelper`, `ProtocolVersion == 2`) is a hard startup dependency: missing, disabled, or version-mismatched states display a GPUI error dialog and exit `1`. Runtime disconnects log errors and degrade safely without falling back to GPUI.
 - Global `Win+V` / `Super+V` hotkey interception is active on startup (zero extra configuration) via `src/ui/hotkey/` and can be re-run from the tray menu's **Repair Hotkey** item.
@@ -163,6 +163,6 @@ Both platforms run automatically on startup, ignore pre-existing clipboard conte
 
 ## 5. Deferred Core Work
 
-- **Clip** pinning, editing, moving across **Folder**s, and automatic/background save triggers
+- **Clip** editing and automatic/background save triggers
 - OpenAI-compatible AI client & settings persistence
 - Future platform adapters under `src/platform/{linux,windows}/` kept separate from `gpui`
