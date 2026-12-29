@@ -64,12 +64,12 @@ fn main() {
                     match event {
                         ShellEvent::ToggleHistory => {
                             let closed_existing = history_window.take().is_some_and(|handle| {
-                                handle.update(cx, |_, _, _| {}).is_ok()
+                                handle
+                                    .update(cx, |_, window, _| window.remove_window())
+                                    .is_ok()
                                     && {
                                         window_shell::restore_focus();
-                                        handle
-                                            .update(cx, |_, window, _| window.remove_window())
-                                            .is_ok()
+                                        true
                                     }
                             });
 

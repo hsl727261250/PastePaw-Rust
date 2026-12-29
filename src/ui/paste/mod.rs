@@ -1,13 +1,13 @@
-//! Cross-platform `Shift+Insert` paste injection seam for the two supported targets:
-//! - Ubuntu 26.04+ (GNOME Wayland via `org.pastepaw.ShellHelper.SendPaste`)
-//! - Windows 11 26H2+ (Win32 `SendInput`)
+//! Cross-platform paste injection seam for the two supported targets:
+//! - Ubuntu 26.04+ (GNOME Wayland via `org.pastepaw.ShellHelper.SendPaste`, `Ctrl+Shift+V` for terminals and `Shift+Insert` otherwise)
+//! - Windows 11 26H2+ (Win32 `SendInput` with `Shift+Insert`)
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "windows")]
 mod windows;
 
-/// Inject a `Shift+Insert` paste chord into the previously focused application.
+/// Inject a paste chord into the previously focused application.
 ///
 /// Callers should write the clipboard content, close the history panel, and invoke
 /// `window_shell::restore_focus()` immediately before calling this function.

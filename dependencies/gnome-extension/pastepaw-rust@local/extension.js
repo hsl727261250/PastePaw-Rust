@@ -36,6 +36,7 @@ const DBUS_INTERFACE_XML = `
 `;
 
 const PENDING_OPEN_TIMEOUT_MS = 2000;
+const RESTORE_TIMEOUT_MS = 150;
 const REVEAL_TIMEOUT_MS = 200;
 const PASTE_DELAY_MS = 40;
 const HOTKEY_GRAB_RETRY_MS = 25;
@@ -49,6 +50,53 @@ function isPastePawWindow(metaWindow) {
     const wmClass = (metaWindow.get_wm_class() ?? '').toLowerCase();
     const wmInstance = (metaWindow.get_wm_class_instance() ?? '').toLowerCase();
     return wmClass === APP_ID || wmInstance === APP_ID;
+}
+
+const TERMINAL_WM_CLASSES = new Set([
+    'org.gnome.terminal',
+    'gnome-terminal',
+    'gnome-terminal-server',
+    'org.gnome.ptyxis',
+    'ptyxis',
+    'org.gnome.console',
+    'kgx',
+    'kitty',
+    'alacritty',
+    'org.wezfurlong.wezterm',
+    'wezterm',
+    'wezterm-gui',
+    'foot',
+    'footclient',
+    'org.kde.konsole',
+    'konsole',
+    'xfce4-terminal',
+    'com.gexperts.tilix',
+    'tilix',
+    'terminator',
+    'com.mitchellh.ghostty',
+    'ghostty',
+    'xterm',
+    'uxterm',
+    'urxvt',
+    'rxvt-unicode',
+    'mate-terminal',
+    'io.elementary.terminal',
+    'deepin-terminal',
+    'dev.warp.warp',
+]);
+
+function isTerminalWindow(metaWindow) {
+    if (!metaWindow)
+        return false;
+
+    const wmClass = (metaWindow.get_wm_class() ?? '').toLowerCase();
+    const wmInstance = (metaWindow.get_wm_class_instance() ?? '').toLowerCase();
+    const appId = (metaWindow.get_gtk_application_id?.() ?? '').toLowerCase();
+    return (
+        TERMINAL_WM_CLASSES.has(wmClass) ||
+        TERMINAL_WM_CLASSES.has(wmInstance) ||
+        TERMINAL_WM_CLASSES.has(appId)
+    );
 }
 
 function hasAnyWmClass(metaWindow) {
@@ -99,7 +147,7 @@ class ShellHelperService {
     }
 
     RestoreFocus() {
-        this._extension._restorePreviousFocus();
+        this._extension._requestRestoreFocus();
     }
 
     SendPaste() {
@@ -127,6 +175,8 @@ export default class PastePawBottomDockExtension extends Extension {
         this._pidMatchedWindows = new Set();
 
         this._pendingOpen = null;
+        this._pendingRestore = null;
+        this._pendingPasteAfterRestore = false;
         this._previousFocusWindow = null;
         this._previousFocusUnmanagedId = 0;
 
@@ -170,6 +220,7 @@ export default class PastePawBottomDockExtension extends Extension {
 
     disable() {
         this._cancelPendingPaste();
+        this._cancelPendingRestore();
         this._virtualKeyboard = null;
         this._releaseHotkey();
         this._unexportDbus();
@@ -412,6 +463,7 @@ export default class PastePawBottomDockExtension extends Extension {
     }
 
     _prepareOpen(pid) {
+        this._cancelPendingRestore();
         this._capturePreviousFocus();
         this._clearPendingOpen();
 
@@ -458,6 +510,63 @@ export default class PastePawBottomDockExtension extends Extension {
         this._previousFocusUnmanagedId = 0;
     }
 
+    _findOpenHistoryWindow() {
+        for (const actor of global.get_window_actors()) {
+            const metaWindow = actor?.meta_window;
+            if (isPastePawWindow(metaWindow))
+                return metaWindow;
+        }
+        return null;
+    }
+
+    _cancelPendingRestore() {
+        this._pendingPasteAfterRestore = false;
+        const pending = this._pendingRestore;
+        if (!pending)
+            return;
+        this._pendingRestore = null;
+        if (pending.unmanagedId)
+            pending.window.disconnect(pending.unmanagedId);
+        if (pending.timeoutId)
+            GLib.source_remove(pending.timeoutId);
+    }
+
+    // Defer activating the previous window until the panel's xdg_toplevel is
+    // unmanaged so Mutter processes wl_data_device.set_selection before focus
+    // leaves pastepaw-rust over the same Wayland socket.
+    _requestRestoreFocus() {
+        this._cancelPendingRestore();
+
+        const openPanel = this._findOpenHistoryWindow();
+        if (!openPanel) {
+            this._restorePreviousFocus();
+            return;
+        }
+
+        const pending = {
+            window: openPanel,
+            unmanagedId: 0,
+            timeoutId: 0,
+        };
+        const finish = () => {
+            if (this._pendingRestore !== pending)
+                return;
+            const pasteAfter = this._pendingPasteAfterRestore;
+            this._cancelPendingRestore();
+            this._restorePreviousFocus();
+            if (pasteAfter)
+                this._startPasteTimer();
+        };
+
+        pending.unmanagedId = openPanel.connect('unmanaged', finish);
+        pending.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RESTORE_TIMEOUT_MS, () => {
+            pending.timeoutId = 0;
+            finish();
+            return GLib.SOURCE_REMOVE;
+        });
+        this._pendingRestore = pending;
+    }
+
     _restorePreviousFocus() {
         const currentFocus = global.display.focus_window;
         const prev = this._previousFocusWindow;
@@ -472,6 +581,7 @@ export default class PastePawBottomDockExtension extends Extension {
     }
 
     _cancelPendingPaste() {
+        this._pendingPasteAfterRestore = false;
         if (this._pasteTimeoutId) {
             GLib.source_remove(this._pasteTimeoutId);
             this._pasteTimeoutId = 0;
@@ -480,14 +590,26 @@ export default class PastePawBottomDockExtension extends Extension {
 
     _schedulePaste() {
         this._cancelPendingPaste();
+        if (this._pendingRestore) {
+            this._pendingPasteAfterRestore = true;
+            return;
+        }
+        this._startPasteTimer();
+    }
+
+    _startPasteTimer() {
+        if (this._pasteTimeoutId) {
+            GLib.source_remove(this._pasteTimeoutId);
+            this._pasteTimeoutId = 0;
+        }
         this._pasteTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PASTE_DELAY_MS, () => {
             this._pasteTimeoutId = 0;
-            this._injectShiftInsert();
+            this._injectPaste();
             return GLib.SOURCE_REMOVE;
         });
     }
 
-    _injectShiftInsert() {
+    _injectPaste() {
         if (!this._virtualKeyboard) {
             const seat = Clutter.get_default_backend().get_default_seat();
             this._virtualKeyboard = seat.create_virtual_device(
@@ -495,6 +617,17 @@ export default class PastePawBottomDockExtension extends Extension {
             );
         }
         const nowUs = GLib.get_monotonic_time();
+        // Terminals like GNOME Terminal and Ptyxis bind Shift+Insert to PRIMARY selection;
+        // send Ctrl+Shift+V so they paste CLIPBOARD.
+        if (isTerminalWindow(global.display.focus_window)) {
+            this._virtualKeyboard.notify_keyval(nowUs, Clutter.KEY_Control_L, Clutter.KeyState.PRESSED);
+            this._virtualKeyboard.notify_keyval(nowUs + 1, Clutter.KEY_Shift_L, Clutter.KeyState.PRESSED);
+            this._virtualKeyboard.notify_keyval(nowUs + 2, Clutter.KEY_V, Clutter.KeyState.PRESSED);
+            this._virtualKeyboard.notify_keyval(nowUs + 3, Clutter.KEY_V, Clutter.KeyState.RELEASED);
+            this._virtualKeyboard.notify_keyval(nowUs + 4, Clutter.KEY_Shift_L, Clutter.KeyState.RELEASED);
+            this._virtualKeyboard.notify_keyval(nowUs + 5, Clutter.KEY_Control_L, Clutter.KeyState.RELEASED);
+            return;
+        }
         this._virtualKeyboard.notify_keyval(nowUs, Clutter.KEY_Shift_L, Clutter.KeyState.PRESSED);
         this._virtualKeyboard.notify_keyval(nowUs + 1, Clutter.KEY_Insert, Clutter.KeyState.PRESSED);
         this._virtualKeyboard.notify_keyval(nowUs + 2, Clutter.KEY_Insert, Clutter.KeyState.RELEASED);

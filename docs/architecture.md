@@ -128,7 +128,7 @@ Both platforms start intercepting `Win+V` / `Super+V` automatically on launch an
 
 | Target | Module | Implementation |
 | --- | --- | --- |
-| Ubuntu 26.04+ GNOME Wayland | `src/ui/paste/linux.rs` + `pastepaw-rust@local` | Calls `org.pastepaw.ShellHelper.SendPaste()` over session D-Bus on a background thread; the extension schedules `Clutter.VirtualInputDevice` (`Shift_L` + `Insert`) after a short delay. Degrades quietly when the extension is absent. |
+| Ubuntu 26.04+ GNOME Wayland | `src/ui/paste/linux.rs` + `pastepaw-rust@local` | Calls `org.pastepaw.ShellHelper.SendPaste()` over session D-Bus on a background thread; the extension schedules `Clutter.VirtualInputDevice` (`Ctrl+Shift+V` for known terminals so VTE pastes `CLIPBOARD` rather than `PRIMARY`, `Shift_L` + `Insert` otherwise) after a short delay. Degrades quietly when the extension is absent. |
 | Windows 11 26H2+ | `src/ui/paste/windows.rs` | Spawns a background thread that polls `GetForegroundWindow()` until focus leaves the PastePaw process, waits briefly for the input queue to settle, and injects `VK_SHIFT` + extended `VK_INSERT` via `SendInput`. |
 
 ## 5. Deferred Core Work

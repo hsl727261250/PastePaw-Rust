@@ -1,4 +1,5 @@
-//! Ubuntu 26.04+ GNOME Wayland `Shift+Insert` injection via `org.pastepaw.ShellHelper`.
+//! Ubuntu 26.04+ GNOME Wayland paste injection via `org.pastepaw.ShellHelper`.
+//! The extension sends `Ctrl+Shift+V` to known terminals and `Shift+Insert` to other apps.
 //!
 //! Degrades quietly to a no-op when the optional `pastepaw-rust@local` GNOME Shell
 //! extension is absent or disabled.
