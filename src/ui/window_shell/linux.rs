@@ -52,6 +52,7 @@ fn centered_window_options(
     title: &'static str,
     width: f32,
     height: f32,
+    min_size: Option<(f32, f32)>,
     cx: &App,
 ) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
@@ -64,7 +65,8 @@ fn centered_window_options(
         }),
         window_decorations: Some(WindowDecorations::Client),
         window_background: WindowBackgroundAppearance::Opaque,
-        is_resizable: false,
+        is_resizable: min_size.is_some(),
+        window_min_size: min_size.map(|(w, h)| size(px(w), px(h))),
         app_id: Some(app_id.into()),
         ..Default::default()
     }
@@ -76,6 +78,7 @@ pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
         SETTINGS_TITLE,
         layout::SETTINGS_WIDTH,
         layout::SETTINGS_HEIGHT,
+        Some((layout::SETTINGS_MIN_WIDTH, layout::SETTINGS_MIN_HEIGHT)),
         cx,
     )
 }
@@ -86,6 +89,7 @@ pub(super) fn notice_window_options(title: &'static str, cx: &App) -> WindowOpti
         title,
         layout::NOTICE_WIDTH,
         layout::NOTICE_HEIGHT,
+        None,
         cx,
     )
 }

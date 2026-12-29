@@ -1,61 +1,662 @@
 use std::sync::Arc;
 
-use gpui::{Context, Image, ImageFormat, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Entity, Focusable, FontWeight, Hsla, Image, ImageFormat, SharedString,
+    Window, div, prelude::*, px, rgb, svg,
+};
 
+use crate::ui::history::text_input::TextInput;
+use crate::ui::hotkey;
+use crate::ui::settings::prompt_textarea::PromptTextarea;
 use crate::ui::shared::icons;
 use crate::ui::shared::theme::ThemeTokens;
 use crate::ui::window_shell;
 
-/// Minimal standalone placeholder window for application settings.
-pub struct SettingsView {
-    app_icon: Arc<Image>,
-    theme: ThemeTokens,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ThemeChoice {
+    Light,
+    Dark,
+    System,
 }
 
-impl Default for SettingsView {
-    fn default() -> Self {
-        Self::new()
+impl ThemeChoice {
+    const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::System];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Light => "settings-theme-light",
+            Self::Dark => "settings-theme-dark",
+            Self::System => "settings-theme-system",
+        }
     }
-}
 
-impl SettingsView {
-    pub fn new() -> Self {
-        let app_icon = Arc::new(Image::from_bytes(
-            ImageFormat::Png,
-            icons::APP_ICON_PNG.to_vec(),
-        ));
-
-        Self {
-            app_icon,
-            theme: ThemeTokens::default(),
+    fn label(self) -> &'static str {
+        match self {
+            Self::Light => "浅色",
+            Self::Dark => "深色",
+            Self::System => "跟随系统",
         }
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LanguageChoice {
+    Zh,
+    En,
+}
+
+impl LanguageChoice {
+    const ALL: [Self; 2] = [Self::Zh, Self::En];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Zh => "settings-lang-zh",
+            Self::En => "settings-lang-en",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Zh => "中文",
+            Self::En => "英文",
+        }
+    }
+}
+
+/// Single-panel standalone Settings window (UI-only preview state).
+pub struct SettingsView {
+    app_icon: Arc<Image>,
+    theme: ThemeTokens,
+    selected_theme: ThemeChoice,
+    selected_language: LanguageChoice,
+    ai_enabled: bool,
+    api_key_visible: bool,
+    endpoint_input: Entity<TextInput>,
+    api_key_input: Entity<TextInput>,
+    model_input: Entity<TextInput>,
+    prompt_input: Entity<PromptTextarea>,
+    hotkey_feedback: Option<&'static str>,
+    footer_feedback: Option<&'static str>,
+}
+
+impl SettingsView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let app_icon = Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            icons::APP_ICON_PNG.to_vec(),
+        ));
+        let theme = ThemeTokens::default();
+
+        let endpoint_input = cx.new(|cx| {
+            let mut input = TextInput::new("https://api.openai.com/v1", theme, cx);
+            input.set_borderless(true);
+            input
+        });
+        let api_key_input = cx.new(|cx| {
+            let mut input = TextInput::new("sk-...", theme, cx);
+            input.set_borderless(true);
+            input.set_masked(true, cx);
+            input
+        });
+        let model_input = cx.new(|cx| {
+            let mut input = TextInput::new("gpt-4o-mini", theme, cx);
+            input.set_borderless(true);
+            input
+        });
+        let prompt_input = cx.new(|cx| PromptTextarea::new("请输入系统提示词…", theme, cx));
+
+        Self {
+            app_icon,
+            theme,
+            selected_theme: ThemeChoice::System,
+            selected_language: LanguageChoice::Zh,
+            ai_enabled: false,
+            api_key_visible: false,
+            endpoint_input,
+            api_key_input,
+            model_input,
+            prompt_input,
+            hotkey_feedback: None,
+            footer_feedback: None,
+        }
+    }
+
+    fn toggle_api_key_visibility(&mut self, cx: &mut Context<Self>) {
+        self.api_key_visible = !self.api_key_visible;
+        let masked = !self.api_key_visible;
+        self.api_key_input.update(cx, |input, cx| {
+            input.set_masked(masked, cx);
+        });
+        cx.notify();
+    }
+
+    fn render_section_card(
+        &self,
+        title: &'static str,
+        body: impl IntoElement,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .px(px(4.0))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(self.theme.text_muted)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(self.theme.border)
+                    .bg(self.theme.card_bg)
+                    .overflow_hidden()
+                    .child(body),
+            )
+    }
+
+    fn render_divider(&self) -> impl IntoElement {
+        div().w_full().h(px(1.0)).bg(self.theme.border)
+    }
+
+    fn render_setting_row(
+        &self,
+        label: &'static str,
+        description: &'static str,
+        control: AnyElement,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(16.0))
+            .w_full()
+            .px(px(16.0))
+            .py(px(14.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(self.theme.text_primary)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(self.theme.text_muted)
+                            .child(description),
+                    ),
+            )
+            .child(div().flex_shrink_0().child(control))
+    }
+
+    fn render_segmented_control<T: Copy + PartialEq + 'static>(
+        &self,
+        options: &[(T, &'static str, &'static str)],
+        selected: T,
+        on_select: impl Fn(T, &mut Self, &mut Context<Self>) + Copy + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let track_bg = self.theme.surface;
+        let border = self.theme.border;
+        let active_bg = self.theme.card_bg;
+        let active_text = self.theme.text_primary;
+        let inactive_text = self.theme.text_muted;
+        let hover_bg: Hsla = self.theme.card_bg.into();
+
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(3.0))
+            .rounded_lg()
+            .bg(track_bg)
+            .border_1()
+            .border_color(border)
+            .children(options.iter().map(|&(value, id, label)| {
+                let is_selected = value == selected;
+                let mut btn = div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px(px(10.0))
+                    .h(px(26.0))
+                    .rounded_md()
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        on_select(value, view, cx);
+                    }))
+                    .child(label);
+
+                if is_selected {
+                    btn = btn
+                        .bg(active_bg)
+                        .border_1()
+                        .border_color(border)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(active_text);
+                } else {
+                    btn = btn
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .text_color(inactive_text)
+                        .hover(move |style| style.bg(hover_bg.opacity(0.6)).text_color(active_text));
+                }
+
+                btn
+            }))
+            .into_any_element()
+    }
+
+    fn render_switch(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let track_color = if enabled {
+            self.theme.accent
+        } else {
+            rgb(0xcbd5e1)
+        };
+        let knob_color = rgb(0xffffff);
+
+        let mut track = div()
+            .id("settings-ai-switch")
+            .flex()
+            .items_center()
+            .w(px(40.0))
+            .h(px(22.0))
+            .p(px(2.0))
+            .rounded_full()
+            .bg(track_color)
+            .cursor_pointer()
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.ai_enabled = !view.ai_enabled;
+                view.footer_feedback = None;
+                cx.notify();
+            }));
+
+        if enabled {
+            track = track.justify_end();
+        } else {
+            track = track.justify_start();
+        }
+
+        track
+            .child(div().w(px(18.0)).h(px(18.0)).rounded_full().bg(knob_color))
+            .into_any_element()
+    }
+
+    fn render_hotkey_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let hover_bg = self.theme.surface;
+        let active_bg: Hsla = self.theme.border.into();
+
+        let badge = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(28.0))
+            .px(px(10.0))
+            .rounded_md()
+            .bg(self.theme.surface)
+            .border_1()
+            .border_color(self.theme.border)
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(self.theme.text_primary)
+            .child(hotkey::HOTKEY_LABEL);
+
+        let repair_btn = div()
+            .id("settings-repair-hotkey-btn")
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .h(px(28.0))
+            .px(px(10.0))
+            .rounded_md()
+            .bg(self.theme.card_bg)
+            .border_1()
+            .border_color(self.theme.border)
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(self.theme.text_primary)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .active(move |style| style.bg(active_bg))
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.hotkey_feedback = Some("已发送修复请求（仅 UI 演示）");
+                cx.notify();
+            }))
+            .child(
+                svg()
+                    .data(icons::BUILD)
+                    .size(px(13.0))
+                    .text_color(self.theme.text_muted),
+            )
+            .child("修复快捷键");
+
+        let right_controls = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(badge)
+            .child(repair_btn)
+            .into_any_element();
+
+        let mut container = div().flex().flex_col().w_full().child(
+            self.render_setting_row(
+                "全局快捷键",
+                "用于呼出或隐藏剪贴板面板（不支持修改）",
+                right_controls,
+            ),
+        );
+
+        if let Some(msg) = self.hotkey_feedback {
+            container = container.child(
+                div()
+                    .px(px(16.0))
+                    .pb(px(12.0))
+                    .text_xs()
+                    .text_color(self.theme.accent)
+                    .child(msg),
+            );
+        }
+
+        container
+    }
+
+    fn render_field_label(&self, label: &'static str) -> impl IntoElement {
+        div()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(self.theme.text_primary)
+            .child(label)
+    }
+
+    fn render_text_field(
+        &self,
+        label: &'static str,
+        input: &Entity<TextInput>,
+        trailing: Option<AnyElement>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let is_focused = input.read(cx).focus_handle(cx).is_focused(window);
+        let border_color: Hsla = if is_focused {
+            self.theme.accent.into()
+        } else {
+            self.theme.border.into()
+        };
+
+        let mut box_el = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(34.0))
+            .pl(px(10.0))
+            .pr(if trailing.is_some() { px(4.0) } else { px(10.0) })
+            .gap(px(6.0))
+            .rounded_lg()
+            .border_1()
+            .border_color(border_color)
+            .bg(self.theme.background)
+            .child(div().flex_1().min_w_0().h_full().child(input.clone()));
+
+        if let Some(trailing) = trailing {
+            box_el = box_el.child(trailing);
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(6.0))
+            .child(self.render_field_label(label))
+            .child(box_el)
+    }
+
+    fn render_ai_fields(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let hover_bg = self.theme.surface;
+        let eye_icon = if self.api_key_visible {
+            icons::VISIBILITY_OFF
+        } else {
+            icons::VISIBILITY
+        };
+        let eye_button = div()
+            .id("settings-apikey-toggle")
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .w(px(26.0))
+            .h(px(26.0))
+            .rounded_md()
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.toggle_api_key_visibility(cx);
+            }))
+            .child(
+                svg()
+                    .data(eye_icon)
+                    .size(px(16.0))
+                    .text_color(self.theme.text_muted),
+            )
+            .into_any_element();
+
+        let prompt_focused = self.prompt_input.read(cx).focus_handle(cx).is_focused(window);
+        let prompt_border: Hsla = if prompt_focused {
+            self.theme.accent.into()
+        } else {
+            self.theme.border.into()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(12.0))
+            .p(px(16.0))
+            .child(self.render_text_field("端点", &self.endpoint_input, None, window, cx))
+            .child(self.render_text_field(
+                "API Key",
+                &self.api_key_input,
+                Some(eye_button),
+                window,
+                cx,
+            ))
+            .child(self.render_text_field("模型", &self.model_input, None, window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap(px(6.0))
+                    .child(self.render_field_label("提示词"))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(110.0))
+                            .p(px(10.0))
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(prompt_border)
+                            .bg(self.theme.background)
+                            .overflow_hidden()
+                            .child(self.prompt_input.clone()),
+                    ),
+            )
+    }
+
+    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let close_hover = self.theme.surface;
+        let close_active: Hsla = self.theme.border.into();
+        let accent: Hsla = self.theme.accent.into();
+
+        let status = self
+            .footer_feedback
+            .map(SharedString::from)
+            .unwrap_or_default();
+
+        let close_btn = div()
+            .id("settings-footer-close")
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(32.0))
+            .px(px(16.0))
+            .rounded_lg()
+            .border_1()
+            .border_color(self.theme.border)
+            .bg(self.theme.card_bg)
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(self.theme.text_primary)
+            .cursor_pointer()
+            .hover(move |style| style.bg(close_hover))
+            .active(move |style| style.bg(close_active))
+            .on_click(|_, window, _| window.remove_window())
+            .child("关闭");
+
+        let apply_btn = div()
+            .id("settings-footer-apply")
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(32.0))
+            .px(px(16.0))
+            .rounded_lg()
+            .bg(self.theme.accent)
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(0xffffff))
+            .cursor_pointer()
+            .hover(move |style| style.bg(accent.opacity(0.9)))
+            .active(move |style| style.bg(accent.opacity(0.8)))
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.footer_feedback = Some("已应用（仅 UI 演示）");
+                cx.notify();
+            }))
+            .child("应用");
+
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .w_full()
+            .h(px(56.0))
+            .px(px(20.0))
+            .bg(self.theme.card_bg)
+            .border_t_1()
+            .border_color(self.theme.border)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(self.theme.text_muted)
+                    .child(status),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(close_btn)
+                    .child(apply_btn),
+            )
+    }
+}
+
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme_options: [(ThemeChoice, &'static str, &'static str); 3] =
+            ThemeChoice::ALL.map(|c| (c, c.id(), c.label()));
+        let lang_options: [(LanguageChoice, &'static str, &'static str); 2] =
+            LanguageChoice::ALL.map(|c| (c, c.id(), c.label()));
+
+        let theme_control = self.render_segmented_control(
+            &theme_options,
+            self.selected_theme,
+            |choice, view, cx| {
+                view.selected_theme = choice;
+                view.footer_feedback = None;
+                cx.notify();
+            },
+            cx,
+        );
+        let lang_control = self.render_segmented_control(
+            &lang_options,
+            self.selected_language,
+            |choice, view, cx| {
+                view.selected_language = choice;
+                view.footer_feedback = None;
+                cx.notify();
+            },
+            cx,
+        );
+
+        let general_body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(self.render_setting_row("外观主题", "选择界面配色模式", theme_control))
+            .child(self.render_divider())
+            .child(self.render_setting_row("界面语言", "选择界面显示语言", lang_control))
+            .child(self.render_divider())
+            .child(self.render_hotkey_section(cx));
+
+        let mut ai_body = div().flex().flex_col().w_full().child(
+            self.render_setting_row(
+                "AI 能力",
+                "开启后可配置 OpenAI 兼容接口",
+                self.render_switch(self.ai_enabled, cx),
+            ),
+        );
+        if self.ai_enabled {
+            ai_body = ai_body
+                .child(self.render_divider())
+                .child(self.render_ai_fields(window, cx));
+        }
+
+        let scroll_area = div()
+            .id("settings-scroll-body")
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap(px(16.0))
+                    .p(px(20.0))
+                    .child(self.render_section_card("常规", general_body))
+                    .child(self.render_section_card("AI", ai_body)),
+            );
+
         let content = div()
             .flex()
             .flex_col()
             .size_full()
-            .items_center()
-            .justify_center()
-            .gap(px(10.0))
-            .p(px(28.0))
+            .overflow_hidden()
             .bg(self.theme.background)
             .text_color(self.theme.text_primary)
-            .child(
-                div()
-                    .text_xl()
-                    .text_color(self.theme.text_primary)
-                    .child("PastePaw Settings"),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(self.theme.text_muted)
-                    .child("Settings will be available here in a future update."),
-            );
+            .child(scroll_area)
+            .child(self.render_footer(cx));
 
         window_shell::frame_settings(content, self.app_icon.clone(), self.theme)
     }

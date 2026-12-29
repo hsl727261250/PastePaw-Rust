@@ -17,7 +17,10 @@ use crate::ui::shared::theme::ThemeTokens;
 pub type InputTextCallback = Arc<dyn Fn(&str, &mut Window, &mut App) + 'static>;
 pub type InputCancelCallback = Arc<dyn Fn(&mut Window, &mut App) + 'static>;
 
-/// Single-line text input reused by inline search and folder create/rename controls.
+const MASK_CHAR: char = '•';
+const MASK_CHAR_LEN: usize = MASK_CHAR.len_utf8();
+
+/// Single-line text input reused by inline search, folder controls, and settings fields.
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
@@ -29,6 +32,8 @@ pub struct TextInput {
     last_bounds: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
     is_selecting: bool,
+    masked: bool,
+    borderless: bool,
     theme: ThemeTokens,
     on_change: Option<InputTextCallback>,
     on_submit: Option<InputTextCallback>,
@@ -52,6 +57,8 @@ impl TextInput {
             last_bounds: None,
             scroll_x: px(0.0),
             is_selecting: false,
+            masked: false,
+            borderless: false,
             theme,
             on_change: None,
             on_submit: None,
@@ -68,6 +75,21 @@ impl TextInput {
         self.on_change = on_change;
         self.on_submit = on_submit;
         self.on_cancel = on_cancel;
+    }
+
+    pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
+        if self.masked != masked {
+            self.masked = masked;
+            cx.notify();
+        }
+    }
+
+    pub fn set_borderless(&mut self, borderless: bool) {
+        self.borderless = borderless;
+    }
+
+    pub fn is_masked(&self) -> bool {
+        self.masked
     }
 
     pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -198,6 +220,35 @@ impl TextInput {
         self.offset_from_utf16(range_utf16.start)..self.offset_from_utf16(range_utf16.end)
     }
 
+    fn content_to_display_offset(&self, offset: usize) -> usize {
+        if !self.masked {
+            return offset;
+        }
+        let clamped = offset.min(self.content.len());
+        self.content[..clamped].chars().count() * MASK_CHAR_LEN
+    }
+
+    fn display_to_content_offset(&self, display_offset: usize) -> usize {
+        if !self.masked {
+            return display_offset.min(self.content.len());
+        }
+        let char_idx = display_offset / MASK_CHAR_LEN;
+        self.content
+            .char_indices()
+            .nth(char_idx)
+            .map(|(idx, _)| idx)
+            .unwrap_or(self.content.len())
+    }
+
+    fn display_string(&self) -> SharedString {
+        if !self.masked {
+            return self.content.clone();
+        }
+        std::iter::repeat_n(MASK_CHAR, self.content.chars().count())
+            .collect::<String>()
+            .into()
+    }
+
     fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
         if self.content.is_empty() {
             return 0;
@@ -212,7 +263,8 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left() + self.scroll_x)
+        let display_idx = line.closest_index_for_x(position.x - bounds.left() + self.scroll_x);
+        self.display_to_content_offset(display_idx)
     }
 
     fn on_mouse_down(
@@ -272,7 +324,7 @@ impl TextInput {
                     cx.stop_propagation();
                 }
                 "c" => {
-                    if !self.selected_range.is_empty() {
+                    if !self.masked && !self.selected_range.is_empty() {
                         let text = self.content[self.selected_range.clone()].to_string();
                         if matches!(clipboard::write_text(&text), WriteOutcome::UseGpui) {
                             clipboard::mark_self_write_text(&text);
@@ -282,7 +334,7 @@ impl TextInput {
                     cx.stop_propagation();
                 }
                 "x" => {
-                    if !self.selected_range.is_empty() {
+                    if !self.masked && !self.selected_range.is_empty() {
                         let text = self.content[self.selected_range.clone()].to_string();
                         let copied = match clipboard::write_text(&text) {
                             WriteOutcome::Handled(ok) => ok,
@@ -547,17 +599,19 @@ impl EntityInputHandler for TextInput {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        let range = self.range_from_utf16(&range_utf16);
+        let disp_start = self.content_to_display_offset(range.start);
+        let disp_end = self.content_to_display_offset(range.end);
+        if disp_end > last_layout.text.len() {
             return None;
         }
-        let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start) - self.scroll_x,
+                bounds.left() + last_layout.x_for_index(disp_start) - self.scroll_x,
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end) - self.scroll_x,
+                bounds.left() + last_layout.x_for_index(disp_end) - self.scroll_x,
                 bounds.bottom(),
             ),
         ))
@@ -583,10 +637,8 @@ impl EntityInputHandler for TextInput {
     ) -> Option<usize> {
         let line_point = self.last_bounds?.localize(&pt)?;
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
-            return None;
-        }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x + self.scroll_x);
+        let display_idx = last_layout.closest_index_for_x(line_point.x + self.scroll_x);
+        let utf8_index = self.display_to_content_offset(display_idx);
         Some(self.offset_to_utf16(utf8_index))
     }
 }
@@ -637,17 +689,22 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
-        let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+        let has_content = !input.content.is_empty();
+        let display_content = input.display_string();
+        let disp_sel_start = input.content_to_display_offset(input.selected_range.start);
+        let disp_sel_end = input.content_to_display_offset(input.selected_range.end);
+        let disp_cursor = input.content_to_display_offset(input.cursor_offset());
+        let disp_marked = input.marked_range.as_ref().map(|r| {
+            input.content_to_display_offset(r.start)..input.content_to_display_offset(r.end)
+        });
         let prev_scroll = input.scroll_x;
         let theme = input.theme;
         let style = window.text_style();
 
-        let (display_text, text_color): (SharedString, Hsla) = if content.is_empty() {
+        let (display_text, text_color): (SharedString, Hsla) = if !has_content {
             (input.placeholder.clone(), theme.text_muted.into())
         } else {
-            (content.clone(), style.color)
+            (display_content, style.color)
         };
 
         let run = TextRun {
@@ -658,8 +715,8 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if !content.is_empty()
-            && let Some(marked_range) = input.marked_range.as_ref()
+        let runs = if has_content
+            && let Some(marked_range) = disp_marked
         {
             vec![
                 TextRun {
@@ -694,10 +751,10 @@ impl Element for TextElement {
 
         let visible_width = bounds.size.width;
         let max_scroll = (line.width - visible_width + px(2.0)).max(px(0.0));
-        let cursor_pos = if content.is_empty() {
+        let cursor_pos = if !has_content {
             px(0.0)
         } else {
-            line.x_for_index(cursor)
+            line.x_for_index(disp_cursor)
         };
 
         let mut scroll_x = prev_scroll.clamp(px(0.0), max_scroll);
@@ -708,7 +765,7 @@ impl Element for TextElement {
         }
 
         let accent: Hsla = theme.search_icon.into();
-        let (selection, cursor_quad) = if selected_range.is_empty() {
+        let (selection, cursor_quad) = if disp_sel_start == disp_sel_end {
             (
                 None,
                 Some(fill(
@@ -724,11 +781,11 @@ impl Element for TextElement {
                 Some(fill(
                     Bounds::from_corners(
                         point(
-                            bounds.left() + line.x_for_index(selected_range.start) - scroll_x,
+                            bounds.left() + line.x_for_index(disp_sel_start) - scroll_x,
                             bounds.top() + px(1.0),
                         ),
                         point(
-                            bounds.left() + line.x_for_index(selected_range.end) - scroll_x,
+                            bounds.left() + line.x_for_index(disp_sel_end) - scroll_x,
                             bounds.bottom() - px(1.0),
                         ),
                     ),
@@ -799,17 +856,10 @@ impl Focusable for TextInput {
 
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_color: Hsla = self.theme.search_icon.into();
-        div()
+        let base = div()
             .flex()
             .items_center()
             .w_full()
-            .h(px(30.0))
-            .px(px(10.0))
-            .rounded_md()
-            .border_1()
-            .border_color(border_color.opacity(0.65))
-            .bg(self.theme.card_bg)
             .text_size(px(13.0))
             .line_height(px(18.0))
             .text_color(self.theme.text_primary)
@@ -821,6 +871,18 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .child(TextElement { input: cx.entity() })
+            .child(TextElement { input: cx.entity() });
+
+        if self.borderless {
+            base.h_full()
+        } else {
+            let border_color: Hsla = self.theme.search_icon.into();
+            base.h(px(30.0))
+                .px(px(10.0))
+                .rounded_md()
+                .border_1()
+                .border_color(border_color.opacity(0.65))
+                .bg(self.theme.card_bg)
+        }
     }
 }

@@ -127,6 +127,15 @@ pub const KEEP: &[u8] =
 pub const PRIORITY_HIGH: &[u8] =
     include_bytes!("../../../dependencies/assets/material-symbols-rounded/priority_high.svg");
 
+pub const VISIBILITY: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/visibility.svg");
+
+pub const VISIBILITY_OFF: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/visibility_off.svg");
+
+pub const BUILD: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/build.svg");
+
 pub fn app_icon_svg(icon: AppIcon) -> &'static [u8] {
     match icon {
         AppIcon::Browser => {

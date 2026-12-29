@@ -184,9 +184,7 @@ fn main() -> ExitCode {
                             if !focused_existing {
                                 let task = cx.update(|cx| {
                                     let options = window_shell::settings_window_options(cx);
-                                    cx.open_window(options, |_, cx| {
-                                        cx.new(|_| SettingsView::new())
-                                    })
+                                    cx.open_window(options, |_, cx| cx.new(SettingsView::new))
                                 });
                                 match task.await {
                                     Ok(handle) => {

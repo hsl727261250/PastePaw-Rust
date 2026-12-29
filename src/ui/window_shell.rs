@@ -35,7 +35,7 @@ pub const SETTINGS_APP_ID: &str = "pastepaw-rust-settings";
 pub const NOTICE_APP_ID: &str = "pastepaw-rust-notice";
 
 /// Display title shared by the Settings window header and native titlebar.
-pub(super) const SETTINGS_TITLE: &str = "PastePaw Settings";
+pub(super) const SETTINGS_TITLE: &str = "PastePaw 设置";
 
 /// Register the bottom history panel dock rule with the platform shell helper (no-op on Windows).
 pub fn register_panel() {

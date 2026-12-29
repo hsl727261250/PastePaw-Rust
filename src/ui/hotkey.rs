@@ -15,6 +15,14 @@ mod windows;
 
 use async_channel::Receiver;
 
+/// Platform-specific display label for the global history panel hotkey.
+#[cfg(target_os = "windows")]
+pub const HOTKEY_LABEL: &str = "Win + V";
+
+/// Platform-specific display label for the global history panel hotkey.
+#[cfg(target_os = "linux")]
+pub const HOTKEY_LABEL: &str = "Super + V";
+
 /// Events emitted by the global hotkey backend back to GPUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyEvent {
