@@ -11,8 +11,17 @@ const APP_ID = 'pastepaw-rust';
 const WINDOW_HEIGHT = 282;
 
 const HOTKEY_ACCELERATOR = '<Super>v';
-const SHELL_KEYBINDINGS_SCHEMA = 'org.gnome.shell.keybindings';
-const MESSAGE_TRAY_KEY = 'toggle-message-tray';
+const KEYBINDING_SCHEMAS = [
+    'org.gnome.shell.keybindings',
+    'org.gnome.desktop.wm.keybindings',
+    'org.gnome.mutter.keybindings',
+    'org.gnome.mutter.wayland.keybindings',
+    'org.gnome.settings-daemon.plugins.media-keys',
+];
+const MEDIA_KEYS_SCHEMA = 'org.gnome.settings-daemon.plugins.media-keys';
+const CUSTOM_KEYBINDINGS_KEY = 'custom-keybindings';
+const CUSTOM_KEYBINDING_SCHEMA = 'org.gnome.settings-daemon.plugins.media-keys.custom-keybinding';
+const STRV_VARIANT_TYPE = new GLib.VariantType('as');
 
 const DBUS_BUS_NAME = 'org.pastepaw.ShellHelper';
 const DBUS_OBJECT_PATH = '/org/pastepaw/ShellHelper';
@@ -28,8 +37,7 @@ const DBUS_INTERFACE_XML = `
     </method>
     <method name="RestoreFocus"/>
     <method name="SendPaste"/>
-    <method name="AcquireHotkey"/>
-    <method name="ReleaseHotkey"/>
+    <method name="RepairHotkey"/>
     <signal name="HotkeyActivated"/>
   </interface>
 </node>
@@ -136,6 +144,51 @@ function getTargetPlacement() {
     return {monitorIndex, workArea, targetRect};
 }
 
+function removeConflictingHotkeyBindings() {
+    const target = HOTKEY_ACCELERATOR.toLowerCase();
+    const schemaSource = Gio.SettingsSchemaSource.get_default();
+    if (!schemaSource)
+        return false;
+
+    let removedAny = false;
+    let customPaths = [];
+
+    for (const schemaId of KEYBINDING_SCHEMAS) {
+        const schema = schemaSource.lookup(schemaId, true);
+        if (!schema)
+            continue;
+
+        const settings = new Gio.Settings({settings_schema: schema});
+        if (schemaId === MEDIA_KEYS_SCHEMA && schema.has_key(CUSTOM_KEYBINDINGS_KEY))
+            customPaths = settings.get_strv(CUSTOM_KEYBINDINGS_KEY);
+
+        for (const key of schema.list_keys()) {
+            if (!schema.get_key(key).get_value_type().equal(STRV_VARIANT_TYPE))
+                continue;
+
+            const current = settings.get_strv(key);
+            const filtered = current.filter(binding => binding.toLowerCase() !== target);
+            if (filtered.length !== current.length) {
+                settings.set_strv(key, filtered);
+                removedAny = true;
+            }
+        }
+    }
+
+    const customSchema = schemaSource.lookup(CUSTOM_KEYBINDING_SCHEMA, true);
+    if (customSchema) {
+        for (const path of customPaths) {
+            const customSettings = new Gio.Settings({settings_schema: customSchema, path});
+            if (customSettings.get_string('binding').toLowerCase() === target) {
+                customSettings.set_string('binding', '');
+                removedAny = true;
+            }
+        }
+    }
+
+    return removedAny;
+}
+
 class ShellHelperService {
     constructor(extension) {
         this._extension = extension;
@@ -154,13 +207,8 @@ class ShellHelperService {
         this._extension._schedulePaste();
     }
 
-    AcquireHotkeyAsync(_params, invocation) {
-        this._extension._acquireHotkey(invocation.get_sender(), invocation);
-    }
-
-    ReleaseHotkeyAsync(_params, invocation) {
-        this._extension._releaseHotkey(invocation.get_sender());
-        invocation.return_value(null);
+    RepairHotkey() {
+        this._extension._acquireHotkey();
     }
 }
 
@@ -180,15 +228,10 @@ export default class PastePawBottomDockExtension extends Extension {
         this._previousFocusWindow = null;
         this._previousFocusUnmanagedId = 0;
 
-        this._hotkeyOwner = null;
-        this._hotkeyOwnerWatchId = 0;
         this._hotkeyActionId = 0;
         this._hotkeyBindingName = null;
         this._hotkeySignalId = 0;
         this._hotkeyGrabRetryId = 0;
-        this._pendingHotkeyInvocation = null;
-        this._savedMessageTrayBindings = null;
-        this._shellKeybindingsSettings = null;
         this._virtualKeyboard = null;
         this._pasteTimeoutId = 0;
 
@@ -216,6 +259,7 @@ export default class PastePawBottomDockExtension extends Extension {
             this._trackWindow(actor.meta_window);
 
         this._exportDbus();
+        this._acquireHotkey();
     }
 
     disable() {
@@ -278,68 +322,22 @@ export default class PastePawBottomDockExtension extends Extension {
         this._dbusService = null;
     }
 
-    _acquireHotkey(sender, invocation = null) {
-        if (!sender) {
-            invocation?.return_value(null);
-            return;
-        }
-
+    _acquireHotkey() {
         this._cancelPendingHotkeyGrab();
         this._ungrabHotkeyOnly();
-        this._clearHotkeyOwnerWatch();
 
-        if (!this._shellKeybindingsSettings)
-            this._shellKeybindingsSettings = new Gio.Settings({schema_id: SHELL_KEYBINDINGS_SCHEMA});
-
-        const currentBindings = this._shellKeybindingsSettings.get_strv(MESSAGE_TRAY_KEY);
-        if (this._savedMessageTrayBindings === null)
-            this._savedMessageTrayBindings = [...currentBindings];
-
-        const filtered = currentBindings.filter(
-            binding => binding.toLowerCase() !== HOTKEY_ACCELERATOR.toLowerCase(),
-        );
-        const removedBinding = filtered.length !== currentBindings.length;
-        if (removedBinding)
-            this._shellKeybindingsSettings.set_strv(MESSAGE_TRAY_KEY, filtered);
-
-        this._watchHotkeyOwner(sender);
-
-        if (this._tryGrabHotkey()) {
-            invocation?.return_value(null);
+        const removedBinding = removeConflictingHotkeyBindings();
+        if (this._tryGrabHotkey())
             return;
-        }
 
-        const mayWaitForShellReload =
-            removedBinding ||
-            this._savedMessageTrayBindings.some(
-                binding => binding.toLowerCase() === HOTKEY_ACCELERATOR.toLowerCase(),
-            );
-        if (!mayWaitForShellReload) {
-            this._failHotkeyAcquire(invocation);
+        if (!removedBinding) {
+            console.warn(`pastepaw-rust@local: failed to grab ${HOTKEY_ACCELERATOR}`);
             return;
         }
 
         // Mutter queues META_PREF_KEYBINDINGS reloads at G_PRIORITY_DEFAULT_IDLE + 10 (210),
         // so try first at GLib.PRIORITY_LOW (300) right after the reload idle runs.
-        this._pendingHotkeyInvocation = invocation;
         this._scheduleHotkeyGrabRetry(0, /* useIdle */ true);
-    }
-
-    _watchHotkeyOwner(sender) {
-        this._hotkeyOwner = sender;
-        this._hotkeyOwnerWatchId = Gio.DBus.session.signal_subscribe(
-            'org.freedesktop.DBus',
-            'org.freedesktop.DBus',
-            'NameOwnerChanged',
-            '/org/freedesktop/DBus',
-            sender,
-            Gio.DBusSignalFlags.NONE,
-            (_conn, _busSender, _objPath, _iface, _signalName, params) => {
-                const [name, _oldOwner, newOwner] = params.deepUnpack();
-                if (name === sender && !newOwner)
-                    this._releaseHotkey(sender);
-            },
-        );
     }
 
     _tryGrabHotkey() {
@@ -367,18 +365,10 @@ export default class PastePawBottomDockExtension extends Extension {
     _scheduleHotkeyGrabRetry(attempt, useIdle) {
         const onRetry = () => {
             this._hotkeyGrabRetryId = 0;
-            if (!this._hotkeyOwner) {
-                this._resolvePendingHotkeyInvocation();
+            if (this._tryGrabHotkey())
                 return GLib.SOURCE_REMOVE;
-            }
-            if (this._tryGrabHotkey()) {
-                this._resolvePendingHotkeyInvocation();
-                return GLib.SOURCE_REMOVE;
-            }
             if (attempt >= HOTKEY_GRAB_MAX_RETRIES) {
-                const invocation = this._pendingHotkeyInvocation;
-                this._pendingHotkeyInvocation = null;
-                this._failHotkeyAcquire(invocation);
+                console.warn(`pastepaw-rust@local: failed to grab ${HOTKEY_ACCELERATOR}`);
                 return GLib.SOURCE_REMOVE;
             }
             this._scheduleHotkeyGrabRetry(attempt + 1, /* useIdle */ false);
@@ -390,37 +380,16 @@ export default class PastePawBottomDockExtension extends Extension {
             : GLib.timeout_add(GLib.PRIORITY_DEFAULT, HOTKEY_GRAB_RETRY_MS, onRetry);
     }
 
-    _failHotkeyAcquire(invocation) {
-        console.warn(`pastepaw-rust@local: failed to grab ${HOTKEY_ACCELERATOR}`);
-        this._clearHotkeyOwnerWatch();
-        this._restoreMessageTrayBindings();
-        invocation?.return_value(null);
-    }
-
-    _resolvePendingHotkeyInvocation() {
-        if (!this._pendingHotkeyInvocation)
-            return;
-        const invocation = this._pendingHotkeyInvocation;
-        this._pendingHotkeyInvocation = null;
-        invocation.return_value(null);
-    }
-
     _cancelPendingHotkeyGrab() {
         if (this._hotkeyGrabRetryId) {
             GLib.source_remove(this._hotkeyGrabRetryId);
             this._hotkeyGrabRetryId = 0;
         }
-        this._resolvePendingHotkeyInvocation();
     }
 
-    _releaseHotkey(expectedSender = null) {
-        if (expectedSender && this._hotkeyOwner && expectedSender !== this._hotkeyOwner)
-            return;
-
+    _releaseHotkey() {
         this._cancelPendingHotkeyGrab();
-        this._clearHotkeyOwnerWatch();
         this._ungrabHotkeyOnly();
-        this._restoreMessageTrayBindings();
     }
 
     _ungrabHotkeyOnly() {
@@ -436,23 +405,6 @@ export default class PastePawBottomDockExtension extends Extension {
             global.display.ungrab_accelerator(this._hotkeyActionId);
             this._hotkeyActionId = 0;
         }
-    }
-
-    _clearHotkeyOwnerWatch() {
-        if (this._hotkeyOwnerWatchId) {
-            Gio.DBus.session.signal_unsubscribe(this._hotkeyOwnerWatchId);
-            this._hotkeyOwnerWatchId = 0;
-        }
-        this._hotkeyOwner = null;
-    }
-
-    _restoreMessageTrayBindings() {
-        if (this._savedMessageTrayBindings === null || !this._shellKeybindingsSettings)
-            return;
-
-        const saved = this._savedMessageTrayBindings;
-        this._savedMessageTrayBindings = null;
-        this._shellKeybindingsSettings.set_strv(MESSAGE_TRAY_KEY, saved);
     }
 
     _emitHotkeyActivated() {

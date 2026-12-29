@@ -50,7 +50,7 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
         │   └── windows.rs           # Win32 `Shell_NotifyIconW` + popup menu + `TaskbarCreated` re-add + double-click timer
         ├── hotkey/                  # Global `Win+V` / `Super+V` hotkey context
         │   ├── mod.rs               # HotkeyEvent, HotkeyHandle (`repair`/`release`), `spawn()`
-        │   ├── linux.rs             # `zbus` client for `ShellHelper.{AcquireHotkey,ReleaseHotkey,HotkeyActivated}`
+        │   ├── linux.rs             # `zbus` client for `ShellHelper.{RepairHotkey,HotkeyActivated}`
         │   └── windows.rs           # `RegisterHotKey(MOD_WIN | MOD_NOREPEAT, 'V')` + registry/Explorer repair flow
         ├── paste/                   # `Shift+Insert` paste injection context
         │   ├── mod.rs               # `send_paste()`
@@ -121,7 +121,7 @@ Both platforms start intercepting `Win+V` / `Super+V` automatically on launch an
 
 | Target | Module | Implementation |
 | --- | --- | --- |
-| Ubuntu 26.04+ GNOME Wayland | `src/ui/hotkey/linux.rs` + `pastepaw-rust@local` | Calls `org.pastepaw.ShellHelper.AcquireHotkey()` over session D-Bus; extension removes `<Super>v` from `org.gnome.shell.keybindings` `toggle-message-tray` (keeping `<Super>m`), grabs `<Super>v` in `Shell.ActionMode.NORMAL`, emits `HotkeyActivated`, and restores original bindings on `ReleaseHotkey`, caller D-Bus disconnect, or `disable()` (e.g. lock screen). Quietly waits and re-acquires when the extension appears/restarts. |
+| Ubuntu 26.04+ GNOME Wayland | `src/ui/hotkey/linux.rs` + `pastepaw-rust@local` | Extension unconditionally claims `<Super>v` on `enable()` (ignoring whether `pastepaw-rust` is running): removes `<Super>v` from all `as` keys in the 5 standard GNOME keybinding schemas (`shell`, `desktop.wm`, `mutter`, `mutter.wayland`, `media-keys`, keeping other bindings like `<Super>m`), clears `binding` on matching `custom-keybindings` entries (preserving `name`/`command`), grabs `<Super>v` in `Shell.ActionMode.NORMAL` with `IGNORE_AUTOREPEAT`, and emits `HotkeyActivated`. `disable()` ungrabs without restoring removed bindings, and GSettings changes are not watched. Rust subscribes solely to `HotkeyActivated`, calls sync `ShellHelper.RepairHotkey()` from tray **Repair Hotkey** (logging only non-absence D-Bus errors), and leaves `release()` as a no-op. |
 | Windows 11 26H2+ | `src/ui/hotkey/windows.rs` | Dedicated message-only window thread calling `RegisterHotKey(MOD_WIN \| MOD_NOREPEAT, 'V')`. If occupied, ensures `DisabledHotkeys` contains `V` and `EnableClipboardHistory = 0`, confirms before restarting `explorer.exe`, and warns once if another program still holds `Win+V`. Uninstaller (`pastepaw-rust.iss`) removes `V` from `DisabledHotkeys` and restores `EnableClipboardHistory = 1`. |
 
 ### `src/ui/paste/`

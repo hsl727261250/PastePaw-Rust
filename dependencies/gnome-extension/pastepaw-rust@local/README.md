@@ -33,9 +33,8 @@ Object path: `/org/pastepaw/ShellHelper`
 - `PrepareOpen(u pid) -> (i, i, i, i)`: saves the currently focused non-PastePaw window, arms PID-based pre-interception for `2s`, and returns `(x, y, width, height)` for the active monitor's work area.
 - `RestoreFocus()`: returns focus to the previously saved window if focus is currently unset or still on the history panel.
 - `SendPaste()`: after focus settles (`40ms`), injects `Ctrl+Shift+V` when the focused window matches a known terminal emulator (so VTE terminals paste `CLIPBOARD` rather than `PRIMARY`), or `Shift+Insert` otherwise.
-- `AcquireHotkey()`: temporarily removes `<Super>v` from `org.gnome.shell.keybindings` `toggle-message-tray` (preserving `<Super>m`), grabs `<Super>v` in `Shell.ActionMode.NORMAL` with `IGNORE_AUTOREPEAT`, and watches the caller's D-Bus unique name so exit/crash automatically restores the binding.
-- `ReleaseHotkey()`: explicitly ungrabs `<Super>v` and restores `toggle-message-tray`.
-- `HotkeyActivated()` (signal): emitted whenever the grabbed `<Super>v` accelerator fires.
+- `RepairHotkey()`: re-scans the 5 standard GNOME keybinding schemas (`org.gnome.shell.keybindings`, `org.gnome.desktop.wm.keybindings`, `org.gnome.mutter.keybindings`, `org.gnome.mutter.wayland.keybindings`, `org.gnome.settings-daemon.plugins.media-keys`) and `custom-keybindings`, permanently removes `<Super>v` from conflicting `as` keys (preserving other bindings such as `<Super>m`), clears `binding` on matching custom shortcuts (preserving `name` and `command`), and grabs `<Super>v` in `Shell.ActionMode.NORMAL` with `IGNORE_AUTOREPEAT`. Also runs automatically on `enable()` regardless of whether `pastepaw-rust` is running; `disable()` ungrabs `<Super>v` without restoring removed bindings, and GSettings changes are not watched continuously. Logs a warning on grab failure with no return value.
+- `HotkeyActivated()` (signal): emitted whenever the grabbed `<Super>v` accelerator fires (silently ignored when `pastepaw-rust` is not running).
 
 ## Notes
 
