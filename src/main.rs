@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use gpui::{App, QuitMode, WindowHandle, prelude::*};
 use gpui_platform::application;
 
+use pastepaw_rust::core::clipboard::{self, ClipboardEvent, ClipboardPayload};
 use pastepaw_rust::core::HistoryStore;
 use pastepaw_rust::ui::history::MainView;
 use pastepaw_rust::ui::hotkey::{self, HotkeyEvent};
@@ -21,6 +22,7 @@ enum ShellEvent {
     SaveHistory,
     OpenSettings,
     RepairHotkey,
+    ClipboardCaptured(ClipboardEvent),
     Quit,
 }
 
@@ -55,9 +57,24 @@ fn main() -> ExitCode {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             let history_store = cx.new(|_| history_store);
+            let clipboard_events = clipboard::spawn();
             let tray_events = tray::spawn();
             let (hotkey_events, hotkey_handle) = hotkey::spawn();
             let (tx, rx) = async_channel::unbounded();
+
+            let clipboard_tx = tx.clone();
+            cx.spawn(async move |_| {
+                while let Ok(event) = clipboard_events.recv().await {
+                    if clipboard_tx
+                        .send(ShellEvent::ClipboardCaptured(event))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
 
             let tray_tx = tx.clone();
             cx.spawn(async move |_| {
@@ -176,6 +193,28 @@ fn main() -> ExitCode {
                         }
                         ShellEvent::RepairHotkey => {
                             hotkey_handle.repair();
+                        }
+                        ShellEvent::ClipboardCaptured(event) => {
+                            history_store.update(cx, |store, cx| match event.payload {
+                                ClipboardPayload::Text(content) => {
+                                    store.add_text(content, event.source_app, event.created_at);
+                                    cx.notify();
+                                }
+                                ClipboardPayload::ImagePng(png_bytes) => {
+                                    match store.add_image(
+                                        &png_bytes,
+                                        event.source_app,
+                                        event.created_at,
+                                    ) {
+                                        Ok(_) => cx.notify(),
+                                        Err(err) => {
+                                            eprintln!(
+                                                "pastepaw-rust: failed to persist captured clipboard image: {err}"
+                                            );
+                                        }
+                                    }
+                                }
+                            });
                         }
                         ShellEvent::Quit => {
                             hotkey_handle.release();

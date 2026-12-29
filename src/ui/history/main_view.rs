@@ -6,6 +6,7 @@ use gpui::{
     ScrollEvent, ScrollHandle, Subscription, Window, div, point, prelude::*, px,
 };
 
+use crate::core::clipboard;
 use crate::core::{ClipId, ClipKind, FolderId, HistoryStore, PartitionTarget, TimestampMs};
 use crate::ui::ai::AiPanel;
 use crate::ui::history::clip_card::ClipEntry;
@@ -98,6 +99,7 @@ pub struct MainView {
     scroll_handle: ScrollHandle,
     was_active: bool,
     _activation_subscription: Subscription,
+    _store_subscription: Subscription,
 }
 
 impl MainView {
@@ -171,6 +173,11 @@ impl MainView {
                 }
             });
 
+        let store_subscription = cx.observe(&store, |this, _, cx| {
+            this.refresh_from_store(None, cx);
+            cx.notify();
+        });
+
         let mut view = Self {
             store,
             clips: Vec::new(),
@@ -194,6 +201,7 @@ impl MainView {
             scroll_handle: ScrollHandle::new(),
             was_active,
             _activation_subscription: activation_subscription,
+            _store_subscription: store_subscription,
         };
         view.refresh_from_store(None, cx);
         view
@@ -538,25 +546,29 @@ impl MainView {
         let Some(entry) = self.clips.iter().find(|e| &e.clip.id == clip_id) else {
             return false;
         };
-        let item = match entry.clip.kind {
-            ClipKind::Text => Some(ClipboardItem::new_string(entry.clip.content.clone())),
+        let (item, self_hash) = match entry.clip.kind {
+            ClipKind::Text => (
+                ClipboardItem::new_string(entry.clip.content.clone()),
+                entry.clip.content_hash.clone(),
+            ),
             ClipKind::Image => match self.store.read(cx).read_image_bytes(&entry.clip) {
                 Ok(bytes) => {
                     let image = Image::from_bytes(ImageFormat::Png, bytes);
-                    Some(ClipboardItem::new_image(&image))
+                    (
+                        ClipboardItem::new_image(&image),
+                        entry.clip.content_hash.clone(),
+                    )
                 }
                 Err(err) => {
                     eprintln!(
                         "pastepaw-rust: failed to read image clip {}: {err}",
                         entry.clip.id.0
                     );
-                    None
+                    return false;
                 }
             },
         };
-        let Some(item) = item else {
-            return false;
-        };
+        clipboard::mark_self_write_hash(self_hash);
         cx.write_to_clipboard(item);
         true
     }

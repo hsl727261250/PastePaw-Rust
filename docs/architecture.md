@@ -5,9 +5,10 @@ Rewriting `/home/hsl/project/PastePaw` (Tauri 2 + React + Windows-only, GPL-3.0)
 ## 1. Current Stage: Local History UI Wired
 
 The project implements the **GPUI UI layer**, desktop shell interactions, and local clipboard history management backed by `src/core::HistoryStore`:
-- Storage uses per-folder JSONL files and external MD5-named PNGs under `~/.pastepaw-rust/history/` (see [ADR-0001](adr/0001-jsonl-per-folder-storage.md)); `src/core/` implements clipboard history management, lazy folder loading, single-partition search, and manual save.
-- `MainView` shares a single `Entity<HistoryStore>` created in `src/main.rs` (hard startup load failures display a GPUI error dialog and exit `1`). Partition switching (`Default` and lazily-loaded **Folder**s), inline single-partition search (`Ctrl+F` or search icon), clip deletion, and **Folder** create/rename/delete run in memory and flush on tray **Save History**.
-- System clipboard capture, deduplication hooks, **Clip** pinning/editing, moving **Clip**s between **Folder**s, and AI requests are deferred.
+- Storage uses per-folder JSONL files and external MD5-named PNGs under `~/.pastepaw-rust/history/` (see [ADR-0001](adr/0001-jsonl-per-folder-storage.md)); `src/core/` implements clipboard history management, system clipboard monitoring (`src/core/clipboard/`), lazy folder loading, single-partition search, and manual save.
+- `MainView` shares a single `Entity<HistoryStore>` created in `src/main.rs` (hard startup load failures display a GPUI error dialog and exit `1`) and observes it for live updates when background clipboard capture arrives. Partition switching (`Default` and lazily-loaded **Folder**s), inline single-partition search (`Ctrl+F` or search icon), clip deletion, and **Folder** create/rename/delete run in memory and flush on tray **Save History**.
+- System clipboard capture runs automatically on launch (`src/core/clipboard/{linux,windows}.rs`), ingesting images (`image/png` on Linux; registered `PNG` or `CF_DIBV5`/`CF_DIB` encoded to PNG on Windows), file URIs (`text/uri-list` / `CF_HDROP` as `file://` URIs), and plain text (verbatim non-empty, ignoring whitespace-only text, `Image > file:// URI > text` priority, fixed 20 MiB image / 2 MiB text limits, ignoring pre-existing clipboard contents on startup and skipping sensitive-hint filtering). `source_app` is captured immediately at event time, and **Self-Paste** / `TextInput` copy-cut writes are completely suppressed.
+- **Clip** pinning/editing, moving **Clip**s between **Folder**s, and AI requests are deferred.
 - Clip cards support **Copy** (context menu or header copy icon, keeping the panel open with a brief checkmark indicator) via GPUI's `write_to_clipboard`, **Left-Click / Enter** auto-paste (writes clipboard, closes panel, calls `window_shell::restore_focus()`, and injects `Shift+Insert` via `src/ui/paste/`), and **Left / Right** arrow navigation with automatic horizontal scrolling.
 - Global `Win+V` / `Super+V` hotkey interception is active on startup (zero extra configuration) via `src/ui/hotkey/` and can be re-run from the tray menu's **Repair Hotkey** item.
 - The app runs with `QuitMode::Explicit`: launching enters the system tray without opening any window, closing a window does not terminate the process, and only **Quit** in the tray menu exits.
@@ -48,6 +49,10 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
 │   ├── core.rs                      # HistoryStore facade (default ClipList + lazy Folders + manual save)
 │   ├── core/                        # Clipboard history management core (capability-partitioned)
 │   │   ├── clip.rs                  # Clip, ClipId, ClipKind, ContentHash (MD5), TimestampMs, ClipList
+│   │   ├── clipboard.rs             # ClipboardPayload, ClipboardEvent, Self-Paste suppression, shared filtering & DIB->PNG decoder
+│   │   ├── clipboard/               # OS-native system clipboard listeners (no `gpui` dependency)
+│   │   │   ├── linux.rs             # `zbus` subscriber for `ShellHelper.ClipboardChanged` (`Meta.Selection`)
+│   │   │   └── windows.rs           # Win32 `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`)
 │   │   ├── folder.rs                # FolderId, FolderMeta, Folder (lazy load state + Option<ClipList>)
 │   │   ├── search.rs                # SearchIndex (lowercased text, trim, phrase/word memmem + bounded subsequence)
 │   │   ├── file_io.rs               # ~/.pastepaw-rust/history/ paths, atomic JSONL rewrite, immediate PNG write & orphan scan
@@ -146,9 +151,17 @@ Both platforms start intercepting `Win+V` / `Super+V` automatically on launch an
 | Ubuntu 26.04+ GNOME Wayland | `src/ui/paste/linux.rs` + `pastepaw-rust@local` | Calls `org.pastepaw.ShellHelper.SendPaste()` over session D-Bus on a background thread; the extension schedules `Clutter.VirtualInputDevice` (`Ctrl+Shift+V` for known terminals so VTE pastes `CLIPBOARD` rather than `PRIMARY`, `Shift_L` + `Insert` otherwise) after a short delay. Degrades quietly when the extension is absent. |
 | Windows 11 26H2+ | `src/ui/paste/windows.rs` | Spawns a background thread that polls `GetForegroundWindow()` until focus leaves the PastePaw process, waits briefly for the input queue to settle, and injects `VK_SHIFT` + extended `VK_INSERT` via `SendInput`. |
 
+### `src/core/clipboard/`
+
+Both platforms run automatically on startup, ignore pre-existing clipboard contents, capture `source_app` immediately on change, prioritize `Image > file:// URI > plain text`, preserve non-empty text verbatim while skipping whitespace-only text, enforce fixed caps of 20 MiB images / 2 MiB text, apply no sensitive-hint filtering, and completely suppress **Self-Paste** / `TextInput` writes (neither inserting nor bumping timestamps).
+
+| Target | Module | Implementation |
+| --- | --- | --- |
+| Ubuntu 26.04+ GNOME Wayland | `src/core/clipboard/linux.rs` + `pastepaw-rust@local` | Subscribes to `org.pastepaw.ShellHelper.ClipboardChanged(kind, data, source_app, is_self)`. The extension watches `global.display.get_selection()` (`Meta.SelectionType.SELECTION_CLIPBOARD` only, ignoring `PRIMARY`), captures `focus_window` app identity immediately, reads `image/png` > `text/uri-list` > `text/plain;charset=utf-8` / `text/plain` via `transfer_async`, and degrades quietly when the extension is absent. |
+| Windows 11 26H2+ | `src/core/clipboard/windows.rs` | Hidden `HWND_MESSAGE` thread calling `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`). Queries `GetClipboardOwner` (fallback `GetForegroundWindow`) for `source_app` and self-PID suppression; reads registered `PNG` (fallback `CF_DIBV5`/`CF_DIB` encoded to PNG) > `CF_HDROP` (`file:///` URIs) > `CF_UNICODETEXT`. |
+
 ## 5. Deferred Core Work
 
-- Clipboard capture & `Self-Paste` suppression wired to `src/core::HistoryStore`
 - **Clip** pinning, editing, moving across **Folder**s, and automatic/background save triggers
 - OpenAI-compatible AI client & settings persistence
 - Future platform adapters under `src/platform/{linux,windows}/` kept separate from `gpui`

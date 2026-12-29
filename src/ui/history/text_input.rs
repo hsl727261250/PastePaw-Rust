@@ -11,6 +11,7 @@ use gpui::{
     div, fill, point, prelude::*, px, relative, size,
 };
 
+use crate::core::clipboard;
 use crate::ui::shared::theme::ThemeTokens;
 
 pub type InputTextCallback = Arc<dyn Fn(&str, &mut Window, &mut App) + 'static>;
@@ -272,17 +273,17 @@ impl TextInput {
                 }
                 "c" => {
                     if !self.selected_range.is_empty() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            self.content[self.selected_range.clone()].to_string(),
-                        ));
+                        let text = self.content[self.selected_range.clone()].to_string();
+                        clipboard::mark_self_write_text(&text);
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
                     cx.stop_propagation();
                 }
                 "x" => {
                     if !self.selected_range.is_empty() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            self.content[self.selected_range.clone()].to_string(),
-                        ));
+                        let text = self.content[self.selected_range.clone()].to_string();
+                        clipboard::mark_self_write_text(&text);
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
                         self.replace_text_in_range(None, "", window, cx);
                     }
                     cx.stop_propagation();

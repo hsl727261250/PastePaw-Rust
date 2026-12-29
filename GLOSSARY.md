@@ -2,7 +2,7 @@
 
 PastePaw is a local clipboard history manager targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**. It captures text and images the user copies, organizes them into **Default History** or user-created **Folder**s, lets the user select items to auto-paste into the previous app, and lets the user ask AI about selected text clips.
 
-> **Current stage:** Core history management (`src/core/`) provides in-memory partitions, single-partition search, and JSONL + external PNG persistence with manual save, wired directly into the GPUI interface (`src/ui/history/`) for partition switching, search, clip deletion, and **Folder** management.
+> **Current stage:** Core history management (`src/core/`) provides in-memory partitions, single-partition search, system clipboard capture with **Self-Paste** suppression (`src/core/clipboard/`), and JSONL + external PNG persistence with manual save, wired directly into the GPUI interface (`src/ui/history/`) for live updates, partition switching, search, clip deletion, and **Folder** management.
 
 ## Language
 
@@ -38,4 +38,4 @@ _Avoid_: Shortcut (reserve "hotkey" for toggling PastePaw)
 A user prompt paired with a selected text **Clip**'s content, sent to an OpenAI-compatible endpoint to produce an answer.
 _Avoid_: Job, command
 
-> Deferred: system clipboard capture and **Self-Paste** suppression, **Clip** pinning/editing/moving across **Folder**s, Rich Text (HTML/RTF), Ghost Clip, Ignored App, Retention Policy UI, automatic background saving, persisted AI annotations, multi-theme switching, i18n, updater.
+> Deferred: **Clip** pinning/editing/moving across **Folder**s, Rich Text (HTML/RTF), Ghost Clip, Ignored App, Retention Policy UI, automatic background saving, persisted AI annotations, multi-theme switching, i18n, updater.

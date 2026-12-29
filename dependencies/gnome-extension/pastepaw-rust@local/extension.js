@@ -39,6 +39,12 @@ const DBUS_INTERFACE_XML = `
     <method name="SendPaste"/>
     <method name="RepairHotkey"/>
     <signal name="HotkeyActivated"/>
+    <signal name="ClipboardChanged">
+      <arg type="s" name="kind"/>
+      <arg type="ay" name="data"/>
+      <arg type="s" name="source_app"/>
+      <arg type="b" name="is_self"/>
+    </signal>
   </interface>
 </node>
 `;
@@ -50,6 +56,8 @@ const PASTE_DELAY_MS = 40;
 const HOTKEY_GRAB_RETRY_MS = 25;
 const HOTKEY_GRAB_MAX_RETRIES = 12;
 const RECT_TOLERANCE_PX = 2;
+const CLIPBOARD_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const CLIPBOARD_MAX_TEXT_BYTES = 2 * 1024 * 1024;
 
 function isPastePawWindow(metaWindow) {
     if (!metaWindow || metaWindow.get_window_type() !== Meta.WindowType.NORMAL)
@@ -235,6 +243,11 @@ export default class PastePawBottomDockExtension extends Extension {
         this._virtualKeyboard = null;
         this._pasteTimeoutId = 0;
 
+        this._selection = global.display.get_selection();
+        this._selectionChangedId = 0;
+        this._clipboardSeq = 0;
+        this._clipboardCancellable = null;
+
         this._createdId = global.display.connect(
             'window-created',
             (_display, metaWindow) => this._trackWindow(metaWindow),
@@ -260,9 +273,20 @@ export default class PastePawBottomDockExtension extends Extension {
 
         this._exportDbus();
         this._acquireHotkey();
+        this._selectionChangedId = this._selection.connect(
+            'owner-changed',
+            (_selection, selectionType, source) =>
+                this._onSelectionOwnerChanged(selectionType, source),
+        );
     }
 
     disable() {
+        this._cancelClipboardTransfer();
+        if (this._selection && this._selectionChangedId) {
+            this._selection.disconnect(this._selectionChangedId);
+            this._selectionChangedId = 0;
+        }
+        this._selection = null;
         this._cancelPendingPaste();
         this._cancelPendingRestore();
         this._virtualKeyboard = null;
@@ -412,6 +436,122 @@ export default class PastePawBottomDockExtension extends Extension {
             return;
 
         this._dbusExported.emit_signal('HotkeyActivated', null);
+    }
+
+    _cancelClipboardTransfer() {
+        if (this._clipboardCancellable) {
+            this._clipboardCancellable.cancel();
+            this._clipboardCancellable = null;
+        }
+    }
+
+    _captureClipboardSource() {
+        const focused = global.display.focus_window;
+        if (!focused)
+            return {sourceApp: '', isSelf: false};
+        if (isPastePawWindow(focused))
+            return {sourceApp: '', isSelf: true};
+        const sourceApp =
+            focused.get_wm_class() ||
+            focused.get_wm_class_instance() ||
+            focused.get_gtk_application_id?.() ||
+            '';
+        return {sourceApp, isSelf: false};
+    }
+
+    _emitClipboardChanged(kind, data, sourceApp, isSelf) {
+        if (!this._dbusExported)
+            return;
+
+        this._dbusExported.emit_signal(
+            'ClipboardChanged',
+            new GLib.Variant('(saysb)', [kind, data, sourceApp, isSelf]),
+        );
+    }
+
+    _onSelectionOwnerChanged(selectionType, source) {
+        if (selectionType !== Meta.SelectionType.SELECTION_CLIPBOARD || !source)
+            return;
+
+        this._cancelClipboardTransfer();
+        const seq = ++this._clipboardSeq;
+        const {sourceApp, isSelf} = this._captureClipboardSource();
+        if (isSelf) {
+            this._emitClipboardChanged('self', new Uint8Array(), '', true);
+            return;
+        }
+
+        const mimeTypes = this._selection?.get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD) ?? [];
+        const mimeSet = new Set(mimeTypes);
+        const candidates = [];
+        if (mimeSet.has('image/png'))
+            candidates.push({mime: 'image/png', kind: 'image', maxBytes: CLIPBOARD_MAX_IMAGE_BYTES});
+        if (mimeSet.has('text/uri-list'))
+            candidates.push({mime: 'text/uri-list', kind: 'uri_list', maxBytes: CLIPBOARD_MAX_TEXT_BYTES});
+        if (mimeSet.has('text/plain;charset=utf-8'))
+            candidates.push({mime: 'text/plain;charset=utf-8', kind: 'text', maxBytes: CLIPBOARD_MAX_TEXT_BYTES});
+        if (mimeSet.has('text/plain'))
+            candidates.push({mime: 'text/plain', kind: 'text', maxBytes: CLIPBOARD_MAX_TEXT_BYTES});
+
+        if (candidates.length === 0)
+            return;
+
+        const cancellable = new Gio.Cancellable();
+        this._clipboardCancellable = cancellable;
+        this._transferClipboardCandidate(seq, candidates, 0, sourceApp, cancellable);
+    }
+
+    _transferClipboardCandidate(seq, candidates, index, sourceApp, cancellable) {
+        if (seq !== this._clipboardSeq || index >= candidates.length || !this._selection)
+            return;
+
+        const {mime, kind, maxBytes} = candidates[index];
+        const outputStream = Gio.MemoryOutputStream.new_resizable();
+        this._selection.transfer_async(
+            Meta.SelectionType.SELECTION_CLIPBOARD,
+            mime,
+            -1,
+            outputStream,
+            cancellable,
+            (sel, res) => {
+                if (this._clipboardCancellable === cancellable)
+                    this._clipboardCancellable = null;
+                if (seq !== this._clipboardSeq)
+                    return;
+
+                let bytes;
+                try {
+                    sel.transfer_finish(res);
+                    outputStream.close(null);
+                    bytes = outputStream.steal_as_bytes();
+                } catch (e) {
+                    if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                        return;
+                    this._transferClipboardCandidate(seq, candidates, index + 1, sourceApp, cancellable);
+                    return;
+                }
+
+                const size = bytes.get_size();
+                if (size === 0) {
+                    this._transferClipboardCandidate(seq, candidates, index + 1, sourceApp, cancellable);
+                    return;
+                }
+                if (size > maxBytes) {
+                    console.warn(
+                        `pastepaw-rust@local: skipping ${mime} clipboard payload (${size} bytes exceeds ${maxBytes})`,
+                    );
+                    return;
+                }
+
+                const data = bytes.get_data();
+                if (!data || data.byteLength === 0) {
+                    this._transferClipboardCandidate(seq, candidates, index + 1, sourceApp, cancellable);
+                    return;
+                }
+
+                this._emitClipboardChanged(kind, data, sourceApp, false);
+            },
+        );
     }
 
     _prepareOpen(pid) {

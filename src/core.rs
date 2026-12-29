@@ -7,6 +7,7 @@
 //! strictly on explicit `save()`.
 
 pub mod clip;
+pub mod clipboard;
 pub mod file_io;
 pub mod folder;
 pub mod search;
