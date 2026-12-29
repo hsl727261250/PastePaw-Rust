@@ -1,4 +1,5 @@
-//! Inline SVG icons and embedded PNG assets copied from PastePaw (`dependencies/assets/icons/`).
+//! Embedded app/tray PNG assets (`dependencies/assets/icons/`) and runtime UI SVG icons
+//! from Google Material Symbols Rounded (`dependencies/assets/material-symbols-rounded/`).
 
 /// App icon (`128x128.png`) shown in UI surfaces such as the Settings window.
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../../../dependencies/assets/icons/128x128.png");
@@ -99,50 +100,62 @@ pub fn app_icon_for_source(source_app: &str) -> AppIcon {
     AppIcon::Generic
 }
 
-pub const SEARCH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>"#;
+pub const SEARCH: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/search.svg");
 
-pub const PLUS: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>"#;
+pub const PLUS: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/add.svg");
 
-pub const MORE_HORIZONTAL: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/></svg>"#;
+pub const MORE_HORIZONTAL: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/more_horiz.svg");
 
-pub const COPY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>"#;
+pub const COPY: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/content_copy.svg");
 
-pub const CHECK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
+pub const CHECK: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/check.svg");
 
-pub const CLOSE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
+pub const CLOSE: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/close.svg");
+
+pub const CHEVRON_RIGHT: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/chevron_right.svg");
+
+pub const PRIORITY_HIGH: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/priority_high.svg");
 
 pub fn app_icon_svg(icon: AppIcon) -> &'static [u8] {
     match icon {
         AppIcon::Browser => {
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.4"/><path d="M12 8.6h8.2"/><path d="M9.1 13.7 5 20.6"/><path d="M14.9 13.7 19 20.6"/></svg>"#
+            include_bytes!("../../../dependencies/assets/material-symbols-rounded/language.svg")
         }
         AppIcon::Design => {
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 21 8.5 12 14 3 8.5Z"/><path d="m3 13 9 5.5 9-5.5"/><path d="m3 17.5 9 5.5 9-5.5"/></svg>"#
+            include_bytes!("../../../dependencies/assets/material-symbols-rounded/layers.svg")
         }
         AppIcon::Code => {
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-5 4 5 4"/><path d="m16 8 5 4-5 4"/><path d="m13.5 5-3 14"/></svg>"#
+            include_bytes!("../../../dependencies/assets/material-symbols-rounded/code.svg")
         }
         AppIcon::Terminal => {
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7.5 9.5 3 2.5-3 2.5"/><path d="M12.5 14.5h4"/></svg>"#
+            include_bytes!("../../../dependencies/assets/material-symbols-rounded/terminal.svg")
         }
         AppIcon::Notes => {
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>"#
+            include_bytes!("../../../dependencies/assets/material-symbols-rounded/description.svg")
         }
         AppIcon::Mail => {
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7 8.5 6 8.5-6"/></svg>"#
+            include_bytes!("../../../dependencies/assets/material-symbols-rounded/mail.svg")
         }
         AppIcon::Chat => {
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20l1.2-4.8A8.5 8.5 0 1 1 21 11.5Z"/></svg>"#
+            include_bytes!("../../../dependencies/assets/material-symbols-rounded/chat_bubble.svg")
         }
-        AppIcon::Capture => {
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5h4"/><path d="M16 5h4v4"/><path d="M20 15v4h-4"/><path d="M8 19H4v-4"/><circle cx="12" cy="12" r="3"/></svg>"#
-        }
+        AppIcon::Capture => include_bytes!(
+            "../../../dependencies/assets/material-symbols-rounded/center_focus_strong.svg"
+        ),
         AppIcon::Photo => {
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m21 16-5-5-6 6-2-2-5 5"/></svg>"#
+            include_bytes!("../../../dependencies/assets/material-symbols-rounded/image.svg")
         }
-        AppIcon::Generic => {
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2.5" width="8" height="4" rx="1.2"/><path d="M16 4.5h2a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>"#
-        }
+        AppIcon::Generic => include_bytes!(
+            "../../../dependencies/assets/material-symbols-rounded/content_paste.svg"
+        ),
     }
 }
 

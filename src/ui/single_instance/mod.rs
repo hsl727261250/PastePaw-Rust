@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use gpui::{
     App, Context, FocusHandle, FontWeight, Hsla, Image, ImageFormat, KeyDownEvent, ObjectFit,
-    QuitMode, Window, div, img, prelude::*, px, rgb,
+    QuitMode, Window, div, img, prelude::*, px, rgb, svg,
 };
 use gpui_platform::application;
 
@@ -198,10 +198,12 @@ impl Render for NoticeView {
                 .h(px(36.0))
                 .rounded_full()
                 .bg(badge_bg.opacity(0.14))
-                .text_base()
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.danger)
-                .child("!")
+                .child(
+                    svg()
+                        .data(icons::PRIORITY_HIGH)
+                        .size(px(20.0))
+                        .text_color(theme.danger),
+                )
         } else {
             div().flex_shrink_0().w(px(36.0)).h(px(36.0)).child(
                 img(self.app_icon.clone())

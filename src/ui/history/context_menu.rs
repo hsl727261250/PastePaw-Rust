@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use gpui::{
     Anchor, AnyElement, App, Bounds, BoxShadow, Hsla, MouseButton, Pixels, Point, Size, Window,
-    anchored, deferred, div, point, prelude::*, px, size,
+    anchored, deferred, div, point, prelude::*, px, size, svg,
 };
 
 use crate::core::{ClipId, ClipKind, FolderId};
+use crate::ui::shared::icons;
 use crate::ui::shared::theme::ThemeTokens;
 
 pub const MENU_WIDTH: f32 = 152.0;
@@ -242,14 +243,15 @@ fn render_menu_item(
 
     if spec.has_submenu {
         row = row.child(
-            div()
-                .text_size(px(13.0))
+            svg()
+                .data(icons::CHEVRON_RIGHT)
+                .size(px(14.0))
+                .flex_shrink_0()
                 .text_color(if spec.enabled {
                     Hsla::from(theme.text_muted)
                 } else {
                     Hsla::from(theme.text_muted).opacity(0.6)
-                })
-                .child("›"),
+                }),
         );
     }
 

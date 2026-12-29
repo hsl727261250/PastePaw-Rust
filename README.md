@@ -40,3 +40,5 @@ For local development, symlink [`dependencies/gnome-extension/pastepaw-rust@loca
 Licensed under the **GNU General Public License v3.0 only** (`GPL-3.0-only`). See [LICENSE](LICENSE).
 
 This project is inspired by **PastePaw** (`GPL-3.0`). Application and tray icons in `dependencies/assets/icons/` are copied from PastePaw's `src-tauri/icons/`.
+
+Runtime UI icons in `dependencies/assets/material-symbols-rounded/` are sourced from Google's [`material-design-icons`](https://github.com/google/material-design-icons) (`Material Symbols Rounded`, `Fill=0`, `wght=400`, `opsz=24`, commit `10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7`) under the **Apache License 2.0** (see [`dependencies/assets/material-symbols-rounded/LICENSE`](dependencies/assets/material-symbols-rounded/LICENSE)).

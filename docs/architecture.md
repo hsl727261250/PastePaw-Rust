@@ -26,7 +26,8 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
 ```text
 ├── dependencies/
 │   ├── assets/
-│   │   └── icons/                   # Full icon set copied from PastePaw (`src-tauri/icons`)
+│   │   ├── icons/                     # Full icon set copied from PastePaw (`src-tauri/icons`)
+│   │   └── material-symbols-rounded/  # Google Material Symbols Rounded 24px SVGs (Fill=0, wght=400, Apache-2.0)
 │   └── gnome-extension/
 │       └── pastepaw-rust@local/     # GNOME Shell 50 bottom-dock helper (matches `app_id = "pastepaw-rust"`)
 ├── docs/
@@ -87,7 +88,7 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
         │   ├── mod.rs
         │   ├── theme.rs             # ThemeTokens and color helpers
         │   ├── layout.rs            # Panel, card, and settings window metrics
-        │   └── icons.rs             # Inline SVGs and embedded PNG bytes from `dependencies/assets/icons/`
+        │   └── icons.rs             # Embedded app/tray PNGs from `dependencies/assets/icons/` and runtime SVGs from `dependencies/assets/material-symbols-rounded/`
         └── window_shell/            # Cross-platform GPUI window-shell seam
             ├── mod.rs               # APP_ID, SETTINGS_APP_ID, NOTICE_APP_ID, window_options, restore_focus, settings_window_options, notice_window_options, frame_panel, frame_settings, frame_notice
             ├── linux.rs             # Bottom-dock opaque history panel & centered settings window with CSD header bar
