@@ -93,15 +93,16 @@ fn run_listener(tx: Sender<HotkeyEvent>, shared_conn: Arc<Mutex<Option<Connectio
 
     *shared_conn.lock().unwrap_or_else(|e| e.into_inner()) = Some(conn.clone());
 
-    let owner_rule = match MatchRule::builder()
-        .msg_type(MessageType::Signal)
-        .sender(DBUS_SERVICE)
-        .path(DBUS_PATH)
-        .interface(DBUS_INTERFACE)
-        .member(SIGNAL_NAME_OWNER_CHANGED)
-        .arg(0, BUS_NAME)
-        .build()
-    {
+    let owner_rule = match (|| -> zbus::Result<MatchRule<'static>> {
+        Ok(MatchRule::builder()
+            .msg_type(MessageType::Signal)
+            .sender(DBUS_SERVICE)?
+            .path(DBUS_PATH)?
+            .interface(DBUS_INTERFACE)?
+            .member(SIGNAL_NAME_OWNER_CHANGED)?
+            .arg(0, BUS_NAME)?
+            .build())
+    })() {
         Ok(rule) => rule,
         Err(err) => {
             eprintln!("pastepaw-rust: invalid NameOwnerChanged match rule: {err}");
@@ -109,13 +110,14 @@ fn run_listener(tx: Sender<HotkeyEvent>, shared_conn: Arc<Mutex<Option<Connectio
         }
     };
 
-    let hotkey_rule = match MatchRule::builder()
-        .msg_type(MessageType::Signal)
-        .path(OBJECT_PATH)
-        .interface(INTERFACE)
-        .member(SIGNAL_HOTKEY_ACTIVATED)
-        .build()
-    {
+    let hotkey_rule = match (|| -> zbus::Result<MatchRule<'static>> {
+        Ok(MatchRule::builder()
+            .msg_type(MessageType::Signal)
+            .path(OBJECT_PATH)?
+            .interface(INTERFACE)?
+            .member(SIGNAL_HOTKEY_ACTIVATED)?
+            .build())
+    })() {
         Ok(rule) => rule,
         Err(err) => {
             eprintln!("pastepaw-rust: invalid HotkeyActivated match rule: {err}");

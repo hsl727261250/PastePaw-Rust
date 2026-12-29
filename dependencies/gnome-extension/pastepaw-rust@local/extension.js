@@ -38,6 +38,8 @@ const DBUS_INTERFACE_XML = `
 const PENDING_OPEN_TIMEOUT_MS = 2000;
 const REVEAL_TIMEOUT_MS = 200;
 const PASTE_DELAY_MS = 40;
+const HOTKEY_GRAB_RETRY_MS = 25;
+const HOTKEY_GRAB_MAX_RETRIES = 12;
 const RECT_TOLERANCE_PX = 2;
 
 function isPastePawWindow(metaWindow) {
@@ -105,8 +107,7 @@ class ShellHelperService {
     }
 
     AcquireHotkeyAsync(_params, invocation) {
-        this._extension._acquireHotkey(invocation.get_sender());
-        invocation.return_value(null);
+        this._extension._acquireHotkey(invocation.get_sender(), invocation);
     }
 
     ReleaseHotkeyAsync(_params, invocation) {
@@ -134,6 +135,8 @@ export default class PastePawBottomDockExtension extends Extension {
         this._hotkeyActionId = 0;
         this._hotkeyBindingName = null;
         this._hotkeySignalId = 0;
+        this._hotkeyGrabRetryId = 0;
+        this._pendingHotkeyInvocation = null;
         this._savedMessageTrayBindings = null;
         this._shellKeybindingsSettings = null;
         this._virtualKeyboard = null;
@@ -224,10 +227,13 @@ export default class PastePawBottomDockExtension extends Extension {
         this._dbusService = null;
     }
 
-    _acquireHotkey(sender) {
-        if (!sender)
+    _acquireHotkey(sender, invocation = null) {
+        if (!sender) {
+            invocation?.return_value(null);
             return;
+        }
 
+        this._cancelPendingHotkeyGrab();
         this._ungrabHotkeyOnly();
         this._clearHotkeyOwnerWatch();
 
@@ -241,31 +247,34 @@ export default class PastePawBottomDockExtension extends Extension {
         const filtered = currentBindings.filter(
             binding => binding.toLowerCase() !== HOTKEY_ACCELERATOR.toLowerCase(),
         );
-        if (filtered.length !== currentBindings.length)
+        const removedBinding = filtered.length !== currentBindings.length;
+        if (removedBinding)
             this._shellKeybindingsSettings.set_strv(MESSAGE_TRAY_KEY, filtered);
 
-        const actionId = global.display.grab_accelerator(
-            HOTKEY_ACCELERATOR,
-            Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
-        );
-        if (actionId === Meta.KeyBindingAction.NONE) {
-            console.warn(`pastepaw-rust@local: failed to grab ${HOTKEY_ACCELERATOR}`);
-            this._restoreMessageTrayBindings();
+        this._watchHotkeyOwner(sender);
+
+        if (this._tryGrabHotkey()) {
+            invocation?.return_value(null);
             return;
         }
 
-        this._hotkeyActionId = actionId;
-        this._hotkeyBindingName = Meta.external_binding_name_for_action(actionId);
-        Main.wm.allowKeybinding(this._hotkeyBindingName, Shell.ActionMode.NORMAL);
+        const mayWaitForShellReload =
+            removedBinding ||
+            this._savedMessageTrayBindings.some(
+                binding => binding.toLowerCase() === HOTKEY_ACCELERATOR.toLowerCase(),
+            );
+        if (!mayWaitForShellReload) {
+            this._failHotkeyAcquire(invocation);
+            return;
+        }
 
-        this._hotkeySignalId = global.display.connect(
-            'accelerator-activated',
-            (_display, action) => {
-                if (action === this._hotkeyActionId)
-                    this._emitHotkeyActivated();
-            },
-        );
+        // Mutter queues META_PREF_KEYBINDINGS reloads at G_PRIORITY_DEFAULT_IDLE + 10 (210),
+        // so try first at GLib.PRIORITY_LOW (300) right after the reload idle runs.
+        this._pendingHotkeyInvocation = invocation;
+        this._scheduleHotkeyGrabRetry(0, /* useIdle */ true);
+    }
 
+    _watchHotkeyOwner(sender) {
         this._hotkeyOwner = sender;
         this._hotkeyOwnerWatchId = Gio.DBus.session.signal_subscribe(
             'org.freedesktop.DBus',
@@ -282,10 +291,82 @@ export default class PastePawBottomDockExtension extends Extension {
         );
     }
 
+    _tryGrabHotkey() {
+        const actionId = global.display.grab_accelerator(
+            HOTKEY_ACCELERATOR,
+            Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
+        );
+        if (actionId === Meta.KeyBindingAction.NONE)
+            return false;
+
+        this._hotkeyActionId = actionId;
+        this._hotkeyBindingName = Meta.external_binding_name_for_action(actionId);
+        Main.wm.allowKeybinding(this._hotkeyBindingName, Shell.ActionMode.NORMAL);
+
+        this._hotkeySignalId = global.display.connect(
+            'accelerator-activated',
+            (_display, action) => {
+                if (action === this._hotkeyActionId)
+                    this._emitHotkeyActivated();
+            },
+        );
+        return true;
+    }
+
+    _scheduleHotkeyGrabRetry(attempt, useIdle) {
+        const onRetry = () => {
+            this._hotkeyGrabRetryId = 0;
+            if (!this._hotkeyOwner) {
+                this._resolvePendingHotkeyInvocation();
+                return GLib.SOURCE_REMOVE;
+            }
+            if (this._tryGrabHotkey()) {
+                this._resolvePendingHotkeyInvocation();
+                return GLib.SOURCE_REMOVE;
+            }
+            if (attempt >= HOTKEY_GRAB_MAX_RETRIES) {
+                const invocation = this._pendingHotkeyInvocation;
+                this._pendingHotkeyInvocation = null;
+                this._failHotkeyAcquire(invocation);
+                return GLib.SOURCE_REMOVE;
+            }
+            this._scheduleHotkeyGrabRetry(attempt + 1, /* useIdle */ false);
+            return GLib.SOURCE_REMOVE;
+        };
+
+        this._hotkeyGrabRetryId = useIdle
+            ? GLib.idle_add(GLib.PRIORITY_LOW, onRetry)
+            : GLib.timeout_add(GLib.PRIORITY_DEFAULT, HOTKEY_GRAB_RETRY_MS, onRetry);
+    }
+
+    _failHotkeyAcquire(invocation) {
+        console.warn(`pastepaw-rust@local: failed to grab ${HOTKEY_ACCELERATOR}`);
+        this._clearHotkeyOwnerWatch();
+        this._restoreMessageTrayBindings();
+        invocation?.return_value(null);
+    }
+
+    _resolvePendingHotkeyInvocation() {
+        if (!this._pendingHotkeyInvocation)
+            return;
+        const invocation = this._pendingHotkeyInvocation;
+        this._pendingHotkeyInvocation = null;
+        invocation.return_value(null);
+    }
+
+    _cancelPendingHotkeyGrab() {
+        if (this._hotkeyGrabRetryId) {
+            GLib.source_remove(this._hotkeyGrabRetryId);
+            this._hotkeyGrabRetryId = 0;
+        }
+        this._resolvePendingHotkeyInvocation();
+    }
+
     _releaseHotkey(expectedSender = null) {
         if (expectedSender && this._hotkeyOwner && expectedSender !== this._hotkeyOwner)
             return;
 
+        this._cancelPendingHotkeyGrab();
         this._clearHotkeyOwnerWatch();
         this._ungrabHotkeyOnly();
         this._restoreMessageTrayBindings();
