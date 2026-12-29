@@ -15,3 +15,7 @@ pub const SCROLL_WHEEL_LINE_PX: f32 = 56.0;
 /// Default dimensions for the standalone Settings window.
 pub const SETTINGS_WIDTH: f32 = 520.0;
 pub const SETTINGS_HEIGHT: f32 = 360.0;
+
+/// Default dimensions for standalone startup notice dialogs.
+pub const NOTICE_WIDTH: f32 = 460.0;
+pub const NOTICE_HEIGHT: f32 = 260.0;

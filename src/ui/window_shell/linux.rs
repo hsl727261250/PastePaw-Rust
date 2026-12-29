@@ -6,7 +6,7 @@ use gpui::{
     prelude::*, px, size, svg,
 };
 
-use super::{APP_ID, SETTINGS_APP_ID, SETTINGS_TITLE};
+use super::{APP_ID, NOTICE_APP_ID, SETTINGS_APP_ID, SETTINGS_TITLE};
 use crate::ui::shared::icons;
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
@@ -47,25 +47,47 @@ pub(super) fn window_options(work_area: Option<Bounds<Pixels>>, cx: &App) -> Win
     }
 }
 
-pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(
-        None,
-        size(px(layout::SETTINGS_WIDTH), px(layout::SETTINGS_HEIGHT)),
-        cx,
-    );
+fn centered_window_options(
+    app_id: &'static str,
+    title: &'static str,
+    width: f32,
+    height: f32,
+    cx: &App,
+) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
 
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some(SETTINGS_TITLE.into()),
+            title: Some(title.into()),
             ..Default::default()
         }),
         window_decorations: Some(WindowDecorations::Client),
         window_background: WindowBackgroundAppearance::Opaque,
         is_resizable: false,
-        app_id: Some(SETTINGS_APP_ID.into()),
+        app_id: Some(app_id.into()),
         ..Default::default()
     }
+}
+
+pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
+    centered_window_options(
+        SETTINGS_APP_ID,
+        SETTINGS_TITLE,
+        layout::SETTINGS_WIDTH,
+        layout::SETTINGS_HEIGHT,
+        cx,
+    )
+}
+
+pub(super) fn notice_window_options(title: &'static str, cx: &App) -> WindowOptions {
+    centered_window_options(
+        NOTICE_APP_ID,
+        title,
+        layout::NOTICE_WIDTH,
+        layout::NOTICE_HEIGHT,
+        cx,
+    )
 }
 
 /// Ubuntu 26.04+ GNOME Wayland bottom-docked opaque panel flush against screen edges.
@@ -75,11 +97,18 @@ pub(super) fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
 
 /// Ubuntu 26.04+ GNOME Wayland lacks server-side decorations, so add a lightweight
 /// client-side header bar with the app icon, title, drag region, and close button.
-pub(super) fn frame_settings(content: Div, app_icon: Arc<Image>, theme: ThemeTokens) -> Div {
+fn frame_titled_window(
+    title: &'static str,
+    drag_id: &'static str,
+    close_id: &'static str,
+    content: Div,
+    app_icon: Arc<Image>,
+    theme: ThemeTokens,
+) -> Div {
     let hover_bg: Hsla = theme.border.into();
     let active_bg: Hsla = theme.text_muted.into();
     let close_button = div()
-        .id("settings-close-btn")
+        .id(close_id)
         .flex()
         .flex_shrink_0()
         .items_center()
@@ -99,7 +128,7 @@ pub(super) fn frame_settings(content: Div, app_icon: Arc<Image>, theme: ThemeTok
         );
 
     let title_drag_area = div()
-        .id("settings-titlebar-drag")
+        .id(drag_id)
         .flex()
         .flex_1()
         .h_full()
@@ -120,7 +149,7 @@ pub(super) fn frame_settings(content: Div, app_icon: Arc<Image>, theme: ThemeTok
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_primary)
-                .child(SETTINGS_TITLE),
+                .child(title),
         );
 
     let header = div()
@@ -145,4 +174,31 @@ pub(super) fn frame_settings(content: Div, app_icon: Arc<Image>, theme: ThemeTok
         .bg(theme.background)
         .child(header)
         .child(div().flex_1().w_full().overflow_hidden().child(content))
+}
+
+pub(super) fn frame_settings(content: Div, app_icon: Arc<Image>, theme: ThemeTokens) -> Div {
+    frame_titled_window(
+        SETTINGS_TITLE,
+        "settings-titlebar-drag",
+        "settings-close-btn",
+        content,
+        app_icon,
+        theme,
+    )
+}
+
+pub(super) fn frame_notice(
+    title: &'static str,
+    content: Div,
+    app_icon: Arc<Image>,
+    theme: ThemeTokens,
+) -> Div {
+    frame_titled_window(
+        title,
+        "notice-titlebar-drag",
+        "notice-close-btn",
+        content,
+        app_icon,
+        theme,
+    )
 }

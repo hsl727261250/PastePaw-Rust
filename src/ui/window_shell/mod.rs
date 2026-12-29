@@ -31,6 +31,9 @@ pub const APP_ID: &str = "pastepaw-rust";
 /// Distinct identifier for the Settings window so the GNOME bottom-dock extension does not hijack it.
 pub const SETTINGS_APP_ID: &str = "pastepaw-rust-settings";
 
+/// Distinct identifier for startup notice dialogs so the GNOME bottom-dock extension does not hijack them.
+pub const NOTICE_APP_ID: &str = "pastepaw-rust-notice";
+
 /// Display title shared by the Settings window header and native titlebar.
 pub(super) const SETTINGS_TITLE: &str = "PastePaw Settings";
 
@@ -85,6 +88,22 @@ pub fn settings_window_options(cx: &App) -> WindowOptions {
     compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
 }
 
+/// Build GPUI `WindowOptions` for a standalone centered startup notice dialog.
+pub fn notice_window_options(title: &'static str, cx: &App) -> WindowOptions {
+    #[cfg(target_os = "linux")]
+    {
+        linux::notice_window_options(title, cx)
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        windows::notice_window_options(title, cx)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+}
+
 /// Wrap the platform-agnostic root panel with the target platform's window frame.
 pub fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
     #[cfg(target_os = "linux")]
@@ -111,6 +130,27 @@ pub fn frame_settings(content: Div, app_icon: Arc<Image>, theme: ThemeTokens) ->
     #[cfg(target_os = "windows")]
     {
         windows::frame_settings(content, app_icon, theme)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
+}
+
+/// Wrap a standalone startup notice dialog with target-specific window chrome.
+pub fn frame_notice(
+    title: &'static str,
+    content: Div,
+    app_icon: Arc<Image>,
+    theme: ThemeTokens,
+) -> Div {
+    #[cfg(target_os = "linux")]
+    {
+        linux::frame_notice(title, content, app_icon, theme)
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        windows::frame_notice(title, content, app_icon, theme)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]

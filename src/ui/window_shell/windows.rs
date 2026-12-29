@@ -5,7 +5,7 @@ use gpui::{
     WindowBounds, WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
 
-use super::{APP_ID, SETTINGS_APP_ID, SETTINGS_TITLE};
+use super::{APP_ID, NOTICE_APP_ID, SETTINGS_APP_ID, SETTINGS_TITLE};
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
 
@@ -51,24 +51,46 @@ pub(super) fn window_options(display_id: Option<DisplayId>, cx: &App) -> WindowO
     }
 }
 
-pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(
-        None,
-        size(px(layout::SETTINGS_WIDTH), px(layout::SETTINGS_HEIGHT)),
-        cx,
-    );
+fn centered_window_options(
+    app_id: &'static str,
+    title: &'static str,
+    width: f32,
+    height: f32,
+    cx: &App,
+) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
 
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some(SETTINGS_TITLE.into()),
+            title: Some(title.into()),
             ..Default::default()
         }),
         window_background: WindowBackgroundAppearance::Opaque,
         is_resizable: false,
-        app_id: Some(SETTINGS_APP_ID.into()),
+        app_id: Some(app_id.into()),
         ..Default::default()
     }
+}
+
+pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
+    centered_window_options(
+        SETTINGS_APP_ID,
+        SETTINGS_TITLE,
+        layout::SETTINGS_WIDTH,
+        layout::SETTINGS_HEIGHT,
+        cx,
+    )
+}
+
+pub(super) fn notice_window_options(title: &'static str, cx: &App) -> WindowOptions {
+    centered_window_options(
+        NOTICE_APP_ID,
+        title,
+        layout::NOTICE_WIDTH,
+        layout::NOTICE_HEIGHT,
+        cx,
+    )
 }
 
 /// Windows 11 26H2+ borderless bottom-docked panel flush against the current screen work area.
@@ -83,5 +105,15 @@ pub(super) fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
 
 /// Windows 11 26H2+ already renders a native titlebar with the executable's icon and close button.
 pub(super) fn frame_settings(content: Div, _app_icon: Arc<Image>, _theme: ThemeTokens) -> Div {
+    content
+}
+
+/// Windows 11 26H2+ already renders a native titlebar for standalone notice dialogs.
+pub(super) fn frame_notice(
+    _title: &'static str,
+    content: Div,
+    _app_icon: Arc<Image>,
+    _theme: ThemeTokens,
+) -> Div {
     content
 }

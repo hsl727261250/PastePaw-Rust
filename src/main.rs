@@ -3,12 +3,15 @@
     windows_subsystem = "windows"
 )]
 
+use std::process::ExitCode;
+
 use gpui::{App, QuitMode, WindowHandle, prelude::*};
 use gpui_platform::application;
 
 use pastepaw_rust::ui::history::MainView;
 use pastepaw_rust::ui::hotkey::{self, HotkeyEvent};
 use pastepaw_rust::ui::settings::SettingsView;
+use pastepaw_rust::ui::single_instance::{self, AcquireResult};
 use pastepaw_rust::ui::tray::{self, TrayEvent};
 use pastepaw_rust::ui::window_shell;
 
@@ -19,7 +22,23 @@ enum ShellEvent {
     Quit,
 }
 
-fn main() {
+fn main() -> ExitCode {
+    let _instance_guard = match single_instance::acquire() {
+        AcquireResult::Acquired(guard) => guard,
+        AcquireResult::AlreadyRunning => {
+            let notice = single_instance::already_running_notice();
+            eprintln!("pastepaw-rust: {}. {}", notice.heading, notice.message);
+            single_instance::show_notice(notice);
+            return ExitCode::SUCCESS;
+        }
+        AcquireResult::Failed(err) => {
+            let notice = single_instance::lock_failed_notice(&err);
+            eprintln!("pastepaw-rust: {} ({err})", notice.heading);
+            single_instance::show_notice(notice);
+            return ExitCode::FAILURE;
+        }
+    };
+
     application()
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
@@ -135,4 +154,6 @@ fn main() {
             })
             .detach();
         });
+
+    ExitCode::SUCCESS
 }

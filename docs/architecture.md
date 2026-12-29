@@ -10,6 +10,7 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 - Clip cards support **Copy** (context menu or header copy icon, keeping the panel open with a brief checkmark indicator) via GPUI's `write_to_clipboard`, **Left-Click / Enter** auto-paste (writes clipboard, closes panel, calls `window_shell::restore_focus()`, and injects `Shift+Insert` via `src/ui/paste/`), and **Left / Right** arrow navigation with automatic horizontal scrolling.
 - Global `Win+V` / `Super+V` hotkey interception is active on startup (zero extra configuration) via `src/ui/hotkey/` and can be re-run from the tray menu's **Repair Hotkey** item.
 - The app runs with `QuitMode::Explicit`: launching enters the system tray without opening any window, closing a window does not terminate the process, and only **Quit** in the tray menu exits.
+- Startup enforces a single running instance per user desktop session (`src/ui/single_instance/`), shared by both debug and installed release builds. Duplicate launches skip tray/hotkey startup, display a standalone GPUI notice dialog (`Super+V` / `Win+V` and tray hint), and exit `0`; lock initialization failures fail closed with a GPUI error dialog and exit `1`.
 
 ## 2. Development Principles
 
@@ -42,8 +43,12 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 ├── README.md                        # Overview, tray behavior, GPLv3 & PastePaw attribution
 └── src/
     ├── lib.rs                       # Exports `ui` only
-    ├── main.rs                      # `QuitMode::Explicit` entrypoint coordinating tray, history, and settings windows
+    ├── main.rs                      # Single-instance guard + `QuitMode::Explicit` entrypoint coordinating tray, history, and settings windows
     └── ui/
+        ├── single_instance/         # Per-session single-instance lock & GPUI startup notice dialog
+        │   ├── mod.rs               # AcquireResult, NoticeSpec/NoticeView, `acquire()`, `show_notice()`
+        │   ├── linux.rs             # `File::try_lock()` on `$XDG_RUNTIME_DIR/pastepaw-rust.lock`
+        │   └── windows.rs           # Win32 `CreateMutexW` (`Local\pastepaw-rust-single-instance`)
         ├── tray/                    # System tray icon + context menu context
         │   ├── mod.rs               # TrayEvent, menu labels/IDs, icon selection, `spawn()`
         │   ├── linux.rs             # Pure-Rust `zbus` StatusNotifierItem + DBusMenu + portal theme watch
@@ -77,7 +82,7 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
         │   ├── layout.rs            # Panel, card, and settings window metrics
         │   └── icons.rs             # Inline SVGs and embedded PNG bytes from `dependencies/assets/icons/`
         └── window_shell/            # Cross-platform GPUI window-shell seam
-            ├── mod.rs               # APP_ID, SETTINGS_APP_ID, window_options, restore_focus, settings_window_options, frame_panel, frame_settings
+            ├── mod.rs               # APP_ID, SETTINGS_APP_ID, NOTICE_APP_ID, window_options, restore_focus, settings_window_options, notice_window_options, frame_panel, frame_settings, frame_notice
             ├── linux.rs             # Bottom-dock opaque history panel & centered settings window with CSD header bar
             ├── linux_shell.rs       # `#[cfg(target_os = "linux")]` blocking `zbus` client for `org.pastepaw.ShellHelper`
             ├── windows.rs           # Bottom-dock popup history panel & centered opaque settings window
