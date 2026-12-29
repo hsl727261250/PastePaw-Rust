@@ -21,6 +21,82 @@ pub enum AppIcon {
     Chat,
     Capture,
     Photo,
+    Generic,
+}
+
+/// Maps a clip's `source_app` name to a best-effort header icon using keyword matching.
+pub fn app_icon_for_source(source_app: &str) -> AppIcon {
+    let lower = source_app.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return AppIcon::Generic;
+    }
+
+    const RULES: &[(AppIcon, &[&str])] = &[
+        (
+            AppIcon::Browser,
+            &[
+                "chrome", "chromium", "firefox", "edge", "safari", "arc", "brave", "vivaldi",
+                "opera", "browser", "zen",
+            ],
+        ),
+        (AppIcon::Design, &["figma", "sketch", "framer", "penpot"]),
+        (
+            AppIcon::Code,
+            &[
+                "code", "vscode", "zed", "cursor", "intellij", "rustrover", "goland", "pycharm",
+                "webstorm", "clion", "rider", "neovim", "nvim", "vim", "emacs", "helix", "sublime",
+                "xcode", "android studio",
+            ],
+        ),
+        (
+            AppIcon::Terminal,
+            &[
+                "terminal", "kitty", "alacritty", "wezterm", "ghostty", "warp", "konsole",
+                "iterm", "powershell", "pwsh", "cmd", "bash", "zsh", "fish", "tmux", "ptyxis",
+                "foot",
+            ],
+        ),
+        (
+            AppIcon::Notes,
+            &[
+                "obsidian", "notion", "notes", "logseq", "typora", "marktext", "joplin", "onenote",
+                "evernote", "bear", "craft", "affine",
+            ],
+        ),
+        (
+            AppIcon::Mail,
+            &["outlook", "thunderbird", "mail", "gmail", "spark", "geary"],
+        ),
+        (
+            AppIcon::Chat,
+            &[
+                "wechat", "weixin", "slack", "discord", "telegram", "teams", "whatsapp", "feishu",
+                "lark", "dingtalk", "qq", "signal", "matrix", "element",
+            ],
+        ),
+        (
+            AppIcon::Capture,
+            &[
+                "snipaste", "flameshot", "screenshot", "sharex", "greenshot", "spectacle",
+                "snipping", "pixpin",
+            ],
+        ),
+        (
+            AppIcon::Photo,
+            &[
+                "photoshop", "gimp", "krita", "lightroom", "affinity", "inkscape", "blender",
+                "preview", "image", "loupe", "photos",
+            ],
+        ),
+    ];
+
+    for (icon, keywords) in RULES {
+        if keywords.iter().any(|kw| lower.contains(kw)) {
+            return *icon;
+        }
+    }
+
+    AppIcon::Generic
 }
 
 pub const SEARCH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>"#;
@@ -64,5 +140,22 @@ pub fn app_icon_svg(icon: AppIcon) -> &'static [u8] {
         AppIcon::Photo => {
             br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m21 16-5-5-6 6-2-2-5 5"/></svg>"#
         }
+        AppIcon::Generic => {
+            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2.5" width="8" height="4" rx="1.2"/><path d="M16 4.5h2a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>"#
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_icon_matches_known_keywords_and_falls_back_to_generic() {
+        assert_eq!(app_icon_for_source("Google Chrome"), AppIcon::Browser);
+        assert_eq!(app_icon_for_source("Windows Terminal"), AppIcon::Terminal);
+        assert_eq!(app_icon_for_source("VSCode"), AppIcon::Code);
+        assert_eq!(app_icon_for_source(""), AppIcon::Generic);
+        assert_eq!(app_icon_for_source("SomeCustomTool"), AppIcon::Generic);
     }
 }

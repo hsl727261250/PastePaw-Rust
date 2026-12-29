@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
@@ -6,12 +7,32 @@ use gpui::{
     prelude::*, px, rgba, svg,
 };
 
-use crate::ui::history::demo::{ClipId, ClipKind, DisplayClip};
-use crate::ui::shared::icons;
+use crate::core::{Clip, ClipId, ClipKind};
+use crate::ui::shared::icons::{self, AppIcon};
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::{self, ThemeTokens};
 
 const CARD_HOVER_SPRING: SpringConfig = SpringConfig::new(400.0, 30.0, 1.0);
+const DEFAULT_SOURCE_LABEL: &str = "CLIPBOARD";
+
+/// View snapshot pairing a core `Clip` with its resolved on-disk image path and header icon.
+#[derive(Debug, Clone)]
+pub struct ClipEntry {
+    pub clip: Clip,
+    pub image_file: Option<PathBuf>,
+    pub app_icon: AppIcon,
+}
+
+impl ClipEntry {
+    pub fn source_label(&self) -> &str {
+        let trimmed = self.clip.source_app.trim();
+        if trimmed.is_empty() {
+            DEFAULT_SOURCE_LABEL
+        } else {
+            trimmed
+        }
+    }
+}
 
 pub type ClipHoverCallback = Arc<dyn Fn(ClipId, bool, &mut App) + 'static>;
 pub type ClipClickCallback = Arc<dyn Fn(ClipId, &mut Window, &mut App) + 'static>;
@@ -22,7 +43,7 @@ pub type ClipContextMenuCallback =
 /// PastePaw-style light clip card with exact inner corner radii and spring hover animation.
 pub struct ClipCard<'a> {
     pub index: usize,
-    pub clip: &'a DisplayClip,
+    pub entry: &'a ClipEntry,
     pub is_selected: bool,
     pub is_hovered: bool,
     pub is_copied: bool,
@@ -35,23 +56,25 @@ pub struct ClipCard<'a> {
 
 impl<'a> ClipCard<'a> {
     pub fn render_element(self) -> AnyElement {
-        let header_color = theme::app_header_color(self.clip.source_app);
-        let app_title = self.clip.source_app.to_uppercase();
+        let clip = &self.entry.clip;
+        let source_label = self.entry.source_label();
+        let header_color = theme::app_header_color(source_label);
+        let app_title = source_label.to_uppercase();
         let border_width = if self.is_selected { 2.0 } else { 1.0 };
         let inner_radius = layout::CARD_RADIUS - border_width;
         let target_val = if self.is_hovered { 1.0_f32 } else { 0.0_f32 };
 
-        let footer = match self.clip.summary.kind {
-            ClipKind::Text => format!("Text ({} chars)", self.clip.summary.content_len),
+        let footer = match clip.kind {
+            ClipKind::Text => format!("Text ({} chars)", clip.content_len),
             ClipKind::Image => {
-                let kb = self.clip.summary.image_size_bytes.unwrap_or(0) / 1024;
+                let kb = clip.image_size_bytes.unwrap_or(0) / 1024;
                 format!("Image ({kb}KB)")
             }
         };
 
-        let content: AnyElement = match self.clip.summary.kind {
+        let content: AnyElement = match clip.kind {
             ClipKind::Image => {
-                if let Some(path) = &self.clip.image_file {
+                if let Some(path) = self.entry.image_file.as_ref().filter(|p| p.is_file()) {
                     div()
                         .flex()
                         .size_full()
@@ -77,10 +100,8 @@ impl<'a> ClipCard<'a> {
                 }
             }
             ClipKind::Text => {
-                let preview: String = self
-                    .clip
-                    .summary
-                    .preview
+                let preview: String = clip
+                    .content
                     .chars()
                     .take(layout::PREVIEW_CHAR_LIMIT)
                     .collect();
@@ -100,7 +121,7 @@ impl<'a> ClipCard<'a> {
             }
         };
 
-        let copy_clip_id = self.clip.summary.id.clone();
+        let copy_clip_id = clip.id.clone();
         let on_copy = self.on_copy;
         let is_copied = self.is_copied;
         let copy_icon = if is_copied {
@@ -153,7 +174,7 @@ impl<'a> ClipCard<'a> {
             .bg(header_color)
             .child(
                 svg()
-                    .data(icons::app_icon_svg(self.clip.app_icon))
+                    .data(icons::app_icon_svg(self.entry.app_icon))
                     .size(px(14.0))
                     .flex_shrink_0()
                     .text_color(self.theme.header_ink),
@@ -281,10 +302,10 @@ impl<'a> ClipCard<'a> {
                 },
             );
 
-        let clip_id = self.clip.summary.id.clone();
+        let clip_id = clip.id.clone();
         let click_clip_id = clip_id.clone();
         let context_clip_id = clip_id.clone();
-        let clip_kind = self.clip.summary.kind;
+        let clip_kind = clip.kind;
         let on_hover = self.on_hover;
         let on_click = self.on_click;
         let on_context_menu = self.on_context_menu;

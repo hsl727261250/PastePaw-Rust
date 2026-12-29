@@ -52,7 +52,7 @@ priority = "optional"
 extended-description = """\
 PastePaw is a local-first clipboard history manager built with Rust and GPUI. \
 This package installs the desktop binary, application icons, desktop entries, \
-demo preview assets, and the GNOME Shell bottom-dock helper extension."""
+and the GNOME Shell bottom-dock helper extension."""
 maintainer-scripts = "scripts/packaging/linux/maintainer-scripts"
 assets = [
     ["target/release/pastepaw-rust", "usr/bin/pastepaw-rust", "755"],
@@ -63,6 +63,5 @@ assets = [
     ["dependencies/assets/icons/128x128.png", "usr/share/icons/hicolor/128x128/apps/pastepaw-rust.png", "644"],
     ["dependencies/assets/icons/128x128@2x.png", "usr/share/icons/hicolor/256x256/apps/pastepaw-rust.png", "644"],
     ["dependencies/gnome-extension/pastepaw-rust@local/*", "usr/share/gnome-shell/extensions/pastepaw-rust@local/", "644"],
-    ["dependencies/assets/demo/*", "usr/share/pastepaw-rust/assets/demo/", "644"],
     ["README.md", "usr/share/doc/pastepaw-rust/README.md", "644"],
 ]

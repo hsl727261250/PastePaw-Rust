@@ -1,15 +1,45 @@
 use gpui::{AnyElement, ScrollHandle, div, prelude::*, px};
 
+use crate::core::ClipId;
 use crate::ui::history::clip_card::{
-    ClipCard, ClipClickCallback, ClipContextMenuCallback, ClipCopyCallback, ClipHoverCallback,
+    ClipCard, ClipClickCallback, ClipContextMenuCallback, ClipCopyCallback, ClipEntry,
+    ClipHoverCallback,
 };
-use crate::ui::history::demo::{ClipId, DisplayClip};
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
 
-/// Horizontal scrollable clip strip with loading and empty states.
+/// Contextual message shown when the clip strip has no items to render.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyState {
+    Default,
+    Folder,
+    Search,
+    LoadError,
+}
+
+impl EmptyState {
+    fn copy(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Default => (
+                "No clips yet",
+                "Copy something to your clipboard and it will appear here.",
+            ),
+            Self::Folder => (
+                "No clips in this folder",
+                "This folder currently has no saved clips.",
+            ),
+            Self::Search => ("No matching clips", "Try a different search query."),
+            Self::LoadError => (
+                "Failed to load folder",
+                "Check stderr logs for details.",
+            ),
+        }
+    }
+}
+
+/// Horizontal scrollable clip strip with empty and error states.
 pub struct ClipList<'a> {
-    pub clips: &'a [DisplayClip],
+    pub clips: &'a [ClipEntry],
     pub selected_clip_id: Option<&'a ClipId>,
     pub hovered_clip_id: Option<&'a ClipId>,
     pub copied_clip_id: Option<&'a ClipId>,
@@ -17,26 +47,15 @@ pub struct ClipList<'a> {
     pub on_click: ClipClickCallback,
     pub on_copy: ClipCopyCallback,
     pub on_context_menu: ClipContextMenuCallback,
-    pub is_loading: bool,
+    pub empty_state: EmptyState,
     pub scroll_handle: &'a ScrollHandle,
     pub theme: ThemeTokens,
 }
 
 impl<'a> ClipList<'a> {
     pub fn render_element(self) -> AnyElement {
-        if self.is_loading && self.clips.is_empty() {
-            return div()
-                .flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .text_color(self.theme.text_muted)
-                .child("Loading clips...")
-                .into_any_element();
-        }
-
         if self.clips.is_empty() {
+            let (heading, subtitle) = self.empty_state.copy();
             return div()
                 .flex()
                 .flex_col()
@@ -48,13 +67,13 @@ impl<'a> ClipList<'a> {
                     div()
                         .text_base()
                         .text_color(self.theme.text_primary)
-                        .child("No clips yet"),
+                        .child(heading),
                 )
                 .child(
                     div()
                         .text_sm()
                         .text_color(self.theme.text_muted)
-                        .child("Copy something to your clipboard and it will appear here."),
+                        .child(subtitle),
                 )
                 .into_any_element();
         }
@@ -72,14 +91,14 @@ impl<'a> ClipList<'a> {
             .pt(px(layout::CARD_VERTICAL_PADDING + 2.0))
             .pb(px(layout::CARD_VERTICAL_PADDING + 4.0));
 
-        for (index, clip) in self.clips.iter().enumerate() {
-            let is_selected = self.selected_clip_id == Some(&clip.summary.id);
-            let is_hovered = self.hovered_clip_id == Some(&clip.summary.id);
-            let is_copied = self.copied_clip_id == Some(&clip.summary.id);
+        for (index, entry) in self.clips.iter().enumerate() {
+            let is_selected = self.selected_clip_id == Some(&entry.clip.id);
+            let is_hovered = self.hovered_clip_id == Some(&entry.clip.id);
+            let is_copied = self.copied_clip_id == Some(&entry.clip.id);
             row = row.child(
                 ClipCard {
                     index,
-                    clip,
+                    entry,
                     is_selected,
                     is_hovered,
                     is_copied,

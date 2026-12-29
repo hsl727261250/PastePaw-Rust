@@ -2,7 +2,7 @@
 
 A local clipboard history manager built with **Rust + GPUI**, targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**.
 
-> **Current stage:** UI-only (`src/ui/`). Starts in the system tray with a working context menu, a minimal Settings placeholder window, and the bottom horizontal history panel backed by demo data. Core storage, clipboard capture, auto-paste, global hotkeys, and AI requests are deferred.
+> **Current stage:** Local history storage (`src/core::HistoryStore`) is wired into the GPUI history panel (`src/ui/history/`) with partition switching (`Default` and lazily-loaded folders), single-partition inline search, clip deletion, folder create/rename/delete, click-to-paste, copy feedback, and manual tray **Save History**. System clipboard capture, pinning/editing, moving clips across folders, and AI requests are deferred.
 
 ## System Tray Interactions
 
@@ -19,7 +19,7 @@ cargo install cargo-deb --locked
 ./scripts/packaging/package-ubuntu.sh
 ```
 
-The generated package in `target/debian/` installs `/usr/bin/pastepaw-rust`, both `.desktop` entries (`pastepaw-rust.desktop` and hidden `pastepaw-rust-settings.desktop`), multi-size `hicolor` icons (`32/64/128/256`), demo preview assets under `/usr/share/pastepaw-rust/assets/demo/`, and the `pastepaw-rust@local` GNOME Shell extension under `/usr/share/gnome-shell/extensions/pastepaw-rust@local/`. Local debug runs via `cargo run` intentionally do not write icons or `.desktop` files into `~/.local/share/`.
+The generated package in `target/debian/` installs `/usr/bin/pastepaw-rust`, both `.desktop` entries (`pastepaw-rust.desktop` and hidden `pastepaw-rust-settings.desktop`), multi-size `hicolor` icons (`32/64/128/256`), and the `pastepaw-rust@local` GNOME Shell extension under `/usr/share/gnome-shell/extensions/pastepaw-rust@local/`. Local debug runs via `cargo run` intentionally do not write icons or `.desktop` files into `~/.local/share/`.
 
 ### Windows 11 26H2+ (Inno Setup `.exe`)
 

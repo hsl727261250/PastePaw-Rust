@@ -93,6 +93,17 @@ pub fn lock_failed_notice(error: &str) -> NoticeSpec {
     }
 }
 
+/// Build notice content when loading the clipboard history store fails on startup.
+pub fn history_load_failed_notice(error: &str) -> NoticeSpec {
+    NoticeSpec {
+        title: NOTICE_TITLE,
+        heading: "Unable to load clipboard history",
+        message: "Could not open ~/.pastepaw-rust/history/.",
+        detail: Some(error.to_owned()),
+        is_error: true,
+    }
+}
+
 /// Attempt to acquire the current user session's single-instance lock.
 pub fn acquire() -> AcquireResult {
     #[cfg(target_os = "linux")]

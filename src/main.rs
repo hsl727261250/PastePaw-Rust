@@ -41,17 +41,20 @@ fn main() -> ExitCode {
         }
     };
 
-    let mut history_store = match HistoryStore::open_default() {
-        Ok(store) => Some(store),
+    let history_store = match HistoryStore::open_default() {
+        Ok(store) => store,
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to load history store: {err}");
-            None
+            let notice = single_instance::history_load_failed_notice(&err.to_string());
+            eprintln!("pastepaw-rust: {} ({err})", notice.heading);
+            single_instance::show_notice(notice);
+            return ExitCode::FAILURE;
         }
     };
 
     application()
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
+            let history_store = cx.new(|_| history_store);
             let tray_events = tray::spawn();
             let (hotkey_events, hotkey_handle) = hotkey::spawn();
             let (tx, rx) = async_channel::unbounded();
@@ -104,10 +107,11 @@ fn main() -> ExitCode {
                             });
 
                             if !closed_existing {
+                                let store = history_store.clone();
                                 let task = cx.update(|cx| {
                                     let options = window_shell::window_options(cx);
                                     cx.open_window(options, |window, cx| {
-                                        cx.new(|cx| MainView::new(window, cx))
+                                        cx.new(|cx| MainView::new(store, window, cx))
                                     })
                                 });
                                 match task.await {
@@ -125,24 +129,21 @@ fn main() -> ExitCode {
                             }
                         }
                         ShellEvent::SaveHistory => {
-                            if let Some(store) = history_store.as_mut() {
-                                match store.save() {
-                                    Ok(report) => {
-                                        eprintln!(
-                                            "pastepaw-rust: saved history (default={}, folders_saved={}, folders_deleted={}, meta={}, images_deleted={})",
-                                            report.default_saved,
-                                            report.folders_saved,
-                                            report.folders_deleted,
-                                            report.folders_meta_saved,
-                                            report.images_deleted
-                                        );
-                                    }
-                                    Err(err) => {
-                                        eprintln!("pastepaw-rust: failed to save history: {err}");
-                                    }
+                            let result = history_store.update(cx, |store, _| store.save());
+                            match result {
+                                Ok(report) => {
+                                    eprintln!(
+                                        "pastepaw-rust: saved history (default={}, folders_saved={}, folders_deleted={}, meta={}, images_deleted={})",
+                                        report.default_saved,
+                                        report.folders_saved,
+                                        report.folders_deleted,
+                                        report.folders_meta_saved,
+                                        report.images_deleted
+                                    );
                                 }
-                            } else {
-                                eprintln!("pastepaw-rust: history store is unavailable");
+                                Err(err) => {
+                                    eprintln!("pastepaw-rust: failed to save history: {err}");
+                                }
                             }
                         }
                         ShellEvent::OpenSettings => {

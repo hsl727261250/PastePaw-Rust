@@ -1,12 +1,13 @@
-# Architecture Design: PastePaw-Rust (UI Stage)
+# Architecture Design: PastePaw-Rust
 
 Rewriting `/home/hsl/project/PastePaw` (Tauri 2 + React + Windows-only, GPL-3.0) as a **Rust + GPUI** desktop application (`GPL-3.0-only`) targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**.
 
-## 1. Current Stage: UI Only
+## 1. Current Stage: Local History UI Wired
 
-The project is currently focused solely on completing the **GPUI UI layer** and desktop shell interactions using local demo data:
+The project implements the **GPUI UI layer**, desktop shell interactions, and local clipboard history management backed by `src/core::HistoryStore`:
 - Storage uses per-folder JSONL files and external MD5-named PNGs under `~/.pastepaw-rust/history/` (see [ADR-0001](adr/0001-jsonl-per-folder-storage.md)); `src/core/` implements clipboard history management, lazy folder loading, single-partition search, and manual save.
-- System clipboard capture, deduplication hooks, AI requests, and wiring `MainView` to `src/core/` are deferred until the UI wiring stage.
+- `MainView` shares a single `Entity<HistoryStore>` created in `src/main.rs` (hard startup load failures display a GPUI error dialog and exit `1`). Partition switching (`Default` and lazily-loaded **Folder**s), inline single-partition search (`Ctrl+F` or search icon), clip deletion, and **Folder** create/rename/delete run in memory and flush on tray **Save History**.
+- System clipboard capture, deduplication hooks, **Clip** pinning/editing, moving **Clip**s between **Folder**s, and AI requests are deferred.
 - Clip cards support **Copy** (context menu or header copy icon, keeping the panel open with a brief checkmark indicator) via GPUI's `write_to_clipboard`, **Left-Click / Enter** auto-paste (writes clipboard, closes panel, calls `window_shell::restore_focus()`, and injects `Shift+Insert` via `src/ui/paste/`), and **Left / Right** arrow navigation with automatic horizontal scrolling.
 - Global `Win+V` / `Super+V` hotkey interception is active on startup (zero extra configuration) via `src/ui/hotkey/` and can be re-run from the tray menu's **Repair Hotkey** item.
 - The app runs with `QuitMode::Explicit`: launching enters the system tray without opening any window, closing a window does not terminate the process, and only **Quit** in the tray menu exits.
@@ -25,7 +26,6 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 ```text
 ├── dependencies/
 │   ├── assets/
-│   │   ├── demo/                    # Demo screenshots used by preview clip cards
 │   │   └── icons/                   # Full icon set copied from PastePaw (`src-tauri/icons`)
 │   └── gnome-extension/
 │       └── pastepaw-rust@local/     # GNOME Shell 50 bottom-dock helper (matches `app_id = "pastepaw-rust"`)
@@ -73,11 +73,12 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
         │   └── ai_settings_modal.rs # AI endpoint settings component (moved from history overlays)
         ├── history/                 # Bottom clipboard history panel context
         │   ├── mod.rs
-        │   ├── main_view.rs         # Root horizontal panel view (`ActiveOverlay::AskAi` only)
-        │   ├── control_bar.rs       # Search icon, folder pills, and actions
-        │   ├── clip_list.rs         # Horizontal clip strip (loading / empty states)
+        │   ├── main_view.rs         # Root horizontal panel view backed by `Entity<HistoryStore>`
+        │   ├── control_bar.rs       # Inline search, partition pills, and folder actions
+        │   ├── clip_list.rs         # Horizontal clip strip (empty / search / error states)
         │   ├── clip_card.rs         # Text/Image preview card
-        │   ├── demo.rs              # UI-local clip types & demo data
+        │   ├── context_menu.rs      # Floating clip and custom-folder context menus
+        │   ├── text_input.rs        # Shared single-line input with IME support
         │   └── actions.rs           # History panel keyboard actions
         ├── ai/                      # Ask AI dialog/overlay context
         │   ├── mod.rs
@@ -145,7 +146,6 @@ Both platforms start intercepting `Win+V` / `Super+V` automatically on launch an
 ## 5. Deferred Core Work
 
 - Clipboard capture & `Self-Paste` suppression wired to `src/core::HistoryStore`
-- Wiring `src/ui/history/MainView` from `demo.rs` to `src/core::HistoryStore`
-- **Clip** editing & automatic/background save triggers
+- **Clip** pinning, editing, moving across **Folder**s, and automatic/background save triggers
 - OpenAI-compatible AI client & settings persistence
 - Future platform adapters under `src/platform/{linux,windows}/` kept separate from `gpui`

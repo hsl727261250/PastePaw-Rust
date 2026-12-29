@@ -41,7 +41,6 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\..\..\target\release\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\..\dependencies\assets\demo\*"; DestDir: "{app}\assets\demo"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
