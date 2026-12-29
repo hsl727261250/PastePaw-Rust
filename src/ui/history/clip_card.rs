@@ -34,11 +34,16 @@ impl ClipEntry {
     }
 }
 
-pub type ClipHoverCallback = Arc<dyn Fn(ClipId, bool, &mut App) + 'static>;
-pub type ClipClickCallback = Arc<dyn Fn(ClipId, &mut Window, &mut App) + 'static>;
-pub type ClipCopyCallback = Arc<dyn Fn(ClipId, &mut App) + 'static>;
-pub type ClipContextMenuCallback =
-    Arc<dyn Fn(ClipId, ClipKind, Point<Pixels>, &mut Window, &mut App) + 'static>;
+/// User interactions emitted by a clip card.
+#[derive(Debug, Clone)]
+pub enum ClipCardEvent {
+    Hover(ClipId, bool),
+    Click(ClipId),
+    Copy(ClipId),
+    ContextMenu(ClipId, ClipKind, Point<Pixels>),
+}
+
+pub type ClipCardEventCallback = Arc<dyn Fn(ClipCardEvent, &mut Window, &mut App) + 'static>;
 
 /// PastePaw-style light clip card with exact inner corner radii and spring hover animation.
 pub struct ClipCard<'a> {
@@ -47,10 +52,7 @@ pub struct ClipCard<'a> {
     pub is_selected: bool,
     pub is_hovered: bool,
     pub is_copied: bool,
-    pub on_hover: ClipHoverCallback,
-    pub on_click: ClipClickCallback,
-    pub on_copy: ClipCopyCallback,
-    pub on_context_menu: ClipContextMenuCallback,
+    pub on_event: ClipCardEventCallback,
     pub theme: ThemeTokens,
 }
 
@@ -122,7 +124,7 @@ impl<'a> ClipCard<'a> {
         };
 
         let copy_clip_id = clip.id.clone();
-        let on_copy = self.on_copy;
+        let on_copy = self.on_event.clone();
         let is_copied = self.is_copied;
         let copy_icon = if is_copied {
             icons::CHECK
@@ -144,9 +146,9 @@ impl<'a> ClipCard<'a> {
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
             })
-            .on_click(move |_event, _window, cx| {
+            .on_click(move |_event, window, cx| {
                 cx.stop_propagation();
-                on_copy(copy_clip_id.clone(), cx);
+                on_copy(ClipCardEvent::Copy(copy_clip_id.clone()), window, cx);
             })
             .child(
                 svg()
@@ -306,9 +308,9 @@ impl<'a> ClipCard<'a> {
         let click_clip_id = clip_id.clone();
         let context_clip_id = clip_id.clone();
         let clip_kind = clip.kind;
-        let on_hover = self.on_hover;
-        let on_click = self.on_click;
-        let on_context_menu = self.on_context_menu;
+        let on_hover = self.on_event.clone();
+        let on_click = self.on_event.clone();
+        let on_context_menu = self.on_event;
 
         // Keep the hover hitbox stationary so lifting the inner card never flickers at the bottom edge.
         div()
@@ -317,15 +319,23 @@ impl<'a> ClipCard<'a> {
             .h_full()
             .flex_shrink_0()
             .cursor_pointer()
-            .on_hover(move |hovered, _window, cx| {
-                on_hover(clip_id.clone(), *hovered, cx);
+            .on_hover(move |hovered, window, cx| {
+                on_hover(ClipCardEvent::Hover(clip_id.clone(), *hovered), window, cx);
             })
             .on_click(move |_event, window, cx| {
-                on_click(click_clip_id.clone(), window, cx);
+                on_click(ClipCardEvent::Click(click_clip_id.clone()), window, cx);
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
-                on_context_menu(context_clip_id.clone(), clip_kind, event.position, window, cx);
+                on_context_menu(
+                    ClipCardEvent::ContextMenu(
+                        context_clip_id.clone(),
+                        clip_kind,
+                        event.position,
+                    ),
+                    window,
+                    cx,
+                );
             })
             .child(card_visual)
             .into_any_element()

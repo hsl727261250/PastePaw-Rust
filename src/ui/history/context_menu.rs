@@ -151,10 +151,30 @@ pub fn compute_menu_layout(cursor: Point<Pixels>, viewport: Size<Pixels>) -> Men
     }
 }
 
-pub type MenuActionCallback = Arc<dyn Fn(MenuAction, &mut App) + 'static>;
-pub type FolderMenuActionCallback = Arc<dyn Fn(FolderMenuAction, &mut Window, &mut App) + 'static>;
-pub type SubmenuToggleCallback = Arc<dyn Fn(bool, &mut App) + 'static>;
-pub type MenuDismissCallback = Arc<dyn Fn(&mut App) + 'static>;
+/// Mutually exclusive floating context menu state owned by `MainView`.
+#[derive(Debug, Clone)]
+pub enum ActiveMenu {
+    Clip(ClipContextMenuState),
+    Folder(FolderContextMenuState),
+}
+
+/// Events emitted by `ClipContextMenu`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipMenuEvent {
+    Action(MenuAction),
+    SubmenuOpen(bool),
+    Dismiss,
+}
+
+/// Events emitted by `FolderContextMenu`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderMenuEvent {
+    Action(FolderMenuAction),
+    Dismiss,
+}
+
+pub type ClipMenuEventCallback = Arc<dyn Fn(ClipMenuEvent, &mut Window, &mut App) + 'static>;
+pub type FolderMenuEventCallback = Arc<dyn Fn(FolderMenuEvent, &mut Window, &mut App) + 'static>;
 
 struct MenuItemSpec {
     id: &'static str,
@@ -191,20 +211,24 @@ fn render_menu_surface(
         })
 }
 
-fn render_menu_backdrop(id: &'static str, on_dismiss: MenuDismissCallback) -> gpui::Stateful<gpui::Div> {
+fn render_menu_backdrop(
+    id: &'static str,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let on_dismiss = Arc::new(on_dismiss);
     let on_dismiss_right = on_dismiss.clone();
     div()
         .id(id)
         .absolute()
         .inset_0()
         .occlude()
-        .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
+        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
             cx.stop_propagation();
-            on_dismiss(cx);
+            on_dismiss(window, cx);
         })
-        .on_mouse_down(MouseButton::Right, move |_event, _window, cx| {
+        .on_mouse_down(MouseButton::Right, move |_event, window, cx| {
             cx.stop_propagation();
-            on_dismiss_right(cx);
+            on_dismiss_right(window, cx);
         })
 }
 
@@ -212,7 +236,7 @@ fn render_menu_item(
     spec: MenuItemSpec,
     theme: ThemeTokens,
     on_click: Option<impl Fn(&mut Window, &mut App) + 'static>,
-    on_hover: impl Fn(bool, &mut App) + 'static,
+    on_hover: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let hover_bg: Hsla = theme.surface.into();
     let text_color: Hsla = if !spec.enabled {
@@ -259,8 +283,8 @@ fn render_menu_item(
         row = row
             .cursor_pointer()
             .hover(move |style| style.bg(hover_bg))
-            .on_hover(move |hovered, _window, cx| {
-                on_hover(*hovered, cx);
+            .on_hover(move |hovered, window, cx| {
+                on_hover(*hovered, window, cx);
             });
         if let Some(on_click) = on_click {
             row = row.on_click(move |_event, window, cx| {
@@ -271,8 +295,8 @@ fn render_menu_item(
         row = row
             .cursor_default()
             .opacity(0.55)
-            .on_hover(move |hovered, _window, cx| {
-                on_hover(*hovered, cx);
+            .on_hover(move |hovered, window, cx| {
+                on_hover(*hovered, window, cx);
             });
     }
 
@@ -283,9 +307,7 @@ fn render_menu_item(
 pub struct ClipContextMenu<'a> {
     pub state: &'a ClipContextMenuState,
     pub viewport: Size<Pixels>,
-    pub on_action: MenuActionCallback,
-    pub on_submenu_change: SubmenuToggleCallback,
-    pub on_dismiss: MenuDismissCallback,
+    pub on_event: ClipMenuEventCallback,
     pub theme: ThemeTokens,
 }
 
@@ -296,24 +318,27 @@ impl<'a> ClipContextMenu<'a> {
         let submenu_open = text_enabled && self.state.ai_submenu_open;
 
         let close_submenu_on_hover = {
-            let cb = self.on_submenu_change.clone();
-            move |hovered: bool, cx: &mut App| {
+            let cb = self.on_event.clone();
+            move |hovered: bool, window: &mut Window, cx: &mut App| {
                 if hovered {
-                    cb(false, cx);
+                    cb(ClipMenuEvent::SubmenuOpen(false), window, cx);
                 }
             }
         };
 
-        let on_copy = self.on_action.clone();
-        let on_edit = self.on_action.clone();
-        let on_pin = self.on_action.clone();
-        let on_delete = self.on_action.clone();
+        let on_copy = self.on_event.clone();
+        let on_edit = self.on_event.clone();
+        let on_pin = self.on_event.clone();
+        let on_delete = self.on_event.clone();
 
-        let open_submenu_on_hover = self.on_submenu_change.clone();
-        let toggle_submenu_on_click = self.on_submenu_change.clone();
+        let open_submenu_on_hover = self.on_event.clone();
+        let toggle_submenu_on_click = self.on_event.clone();
         let was_open = submenu_open;
 
-        let backdrop = render_menu_backdrop("clip-context-menu-backdrop", self.on_dismiss);
+        let on_dismiss = self.on_event.clone();
+        let backdrop = render_menu_backdrop("clip-context-menu-backdrop", move |window, cx| {
+            on_dismiss(ClipMenuEvent::Dismiss, window, cx);
+        });
 
         let main_menu = render_menu_surface("clip-context-menu", MENU_WIDTH, self.theme)
             .child(render_menu_item(
@@ -326,7 +351,9 @@ impl<'a> ClipContextMenu<'a> {
                     submenu_active: false,
                 },
                 self.theme,
-                Some(move |_window: &mut Window, cx: &mut App| on_copy(MenuAction::Copy, cx)),
+                Some(move |window: &mut Window, cx: &mut App| {
+                    on_copy(ClipMenuEvent::Action(MenuAction::Copy), window, cx)
+                }),
                 close_submenu_on_hover.clone(),
             ))
             .child(render_menu_item(
@@ -339,7 +366,9 @@ impl<'a> ClipContextMenu<'a> {
                     submenu_active: false,
                 },
                 self.theme,
-                Some(move |_window: &mut Window, cx: &mut App| on_edit(MenuAction::Edit, cx)),
+                Some(move |window: &mut Window, cx: &mut App| {
+                    on_edit(ClipMenuEvent::Action(MenuAction::Edit), window, cx)
+                }),
                 close_submenu_on_hover.clone(),
             ))
             .child(render_menu_item(
@@ -352,7 +381,9 @@ impl<'a> ClipContextMenu<'a> {
                     submenu_active: false,
                 },
                 self.theme,
-                Some(move |_window: &mut Window, cx: &mut App| on_pin(MenuAction::Pin, cx)),
+                Some(move |window: &mut Window, cx: &mut App| {
+                    on_pin(ClipMenuEvent::Action(MenuAction::Pin), window, cx)
+                }),
                 close_submenu_on_hover.clone(),
             ))
             .child(render_menu_item(
@@ -365,10 +396,12 @@ impl<'a> ClipContextMenu<'a> {
                     submenu_active: submenu_open,
                 },
                 self.theme,
-                Some(move |_window: &mut Window, cx: &mut App| toggle_submenu_on_click(!was_open, cx)),
-                move |hovered, cx| {
+                Some(move |window: &mut Window, cx: &mut App| {
+                    toggle_submenu_on_click(ClipMenuEvent::SubmenuOpen(!was_open), window, cx)
+                }),
+                move |hovered, window, cx| {
                     if text_enabled && hovered {
-                        open_submenu_on_hover(true, cx);
+                        open_submenu_on_hover(ClipMenuEvent::SubmenuOpen(true), window, cx);
                     }
                 },
             ))
@@ -382,7 +415,9 @@ impl<'a> ClipContextMenu<'a> {
                     submenu_active: false,
                 },
                 self.theme,
-                Some(move |_window: &mut Window, cx: &mut App| on_delete(MenuAction::Delete, cx)),
+                Some(move |window: &mut Window, cx: &mut App| {
+                    on_delete(ClipMenuEvent::Action(MenuAction::Delete), window, cx)
+                }),
                 close_submenu_on_hover,
             ));
 
@@ -396,7 +431,7 @@ impl<'a> ClipContextMenu<'a> {
         if submenu_open {
             let mut submenu = render_menu_surface("clip-context-submenu", SUBMENU_WIDTH, self.theme);
             for (idx, preset) in AiAnalyzePreset::ALL.into_iter().enumerate() {
-                let on_action = self.on_action.clone();
+                let on_action = self.on_event.clone();
                 let id = match idx {
                     0 => "ctx-menu-ai-explain",
                     1 => "ctx-menu-ai-translate",
@@ -412,10 +447,14 @@ impl<'a> ClipContextMenu<'a> {
                         submenu_active: false,
                     },
                     self.theme,
-                    Some(move |_window: &mut Window, cx: &mut App| {
-                        on_action(MenuAction::AiAnalyze(preset), cx)
+                    Some(move |window: &mut Window, cx: &mut App| {
+                        on_action(
+                            ClipMenuEvent::Action(MenuAction::AiAnalyze(preset)),
+                            window,
+                            cx,
+                        )
                     }),
-                    |_hovered, _cx| {},
+                    |_hovered, _window, _cx| {},
                 ));
             }
 
@@ -437,8 +476,7 @@ impl<'a> ClipContextMenu<'a> {
 pub struct FolderContextMenu<'a> {
     pub state: &'a FolderContextMenuState,
     pub viewport: Size<Pixels>,
-    pub on_action: FolderMenuActionCallback,
-    pub on_dismiss: MenuDismissCallback,
+    pub on_event: FolderMenuEventCallback,
     pub theme: ThemeTokens,
 }
 
@@ -450,9 +488,12 @@ impl<'a> FolderContextMenu<'a> {
             FOLDER_MENU_WIDTH,
             FOLDER_MENU_HEIGHT,
         );
-        let backdrop = render_menu_backdrop("folder-context-menu-backdrop", self.on_dismiss);
-        let on_rename = self.on_action.clone();
-        let on_delete = self.on_action;
+        let on_dismiss = self.on_event.clone();
+        let backdrop = render_menu_backdrop("folder-context-menu-backdrop", move |window, cx| {
+            on_dismiss(FolderMenuEvent::Dismiss, window, cx);
+        });
+        let on_rename = self.on_event.clone();
+        let on_delete = self.on_event;
 
         let menu = render_menu_surface("folder-context-menu", FOLDER_MENU_WIDTH, self.theme)
             .child(render_menu_item(
@@ -466,9 +507,9 @@ impl<'a> FolderContextMenu<'a> {
                 },
                 self.theme,
                 Some(move |window: &mut Window, cx: &mut App| {
-                    on_rename(FolderMenuAction::Rename, window, cx)
+                    on_rename(FolderMenuEvent::Action(FolderMenuAction::Rename), window, cx)
                 }),
-                |_hovered, _cx| {},
+                |_hovered, _window, _cx| {},
             ))
             .child(render_menu_item(
                 MenuItemSpec {
@@ -481,9 +522,9 @@ impl<'a> FolderContextMenu<'a> {
                 },
                 self.theme,
                 Some(move |window: &mut Window, cx: &mut App| {
-                    on_delete(FolderMenuAction::Delete, window, cx)
+                    on_delete(FolderMenuEvent::Action(FolderMenuAction::Delete), window, cx)
                 }),
-                |_hovered, _cx| {},
+                |_hovered, _window, _cx| {},
             ));
 
         let overlay = div().absolute().inset_0().child(backdrop).child(

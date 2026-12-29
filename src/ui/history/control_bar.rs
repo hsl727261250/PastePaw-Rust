@@ -30,11 +30,21 @@ pub enum ControlHoverTarget {
     More,
 }
 
-pub type ControlHoverCallback = Arc<dyn Fn(ControlHoverTarget, bool, &mut App) + 'static>;
-pub type SimpleActionCallback = Arc<dyn Fn(&mut Window, &mut App) + 'static>;
-pub type FolderClickCallback = Arc<dyn Fn(PartitionTarget, &mut Window, &mut App) + 'static>;
-pub type FolderContextMenuCallback =
-    Arc<dyn Fn(FolderId, Point<Pixels>, &mut Window, &mut App) + 'static>;
+/// User interactions emitted by the control bar.
+#[derive(Debug, Clone)]
+pub enum ControlBarEvent {
+    Hover(ControlHoverTarget, bool),
+    SearchClick,
+    SearchConfirm,
+    SearchClose,
+    FolderClick(PartitionTarget),
+    FolderContextMenu(FolderId, Point<Pixels>),
+    AddFolderClick,
+    FolderInputConfirm,
+    FolderInputClose,
+}
+
+pub type ControlBarEventCallback = Arc<dyn Fn(ControlBarEvent, &mut Window, &mut App) + 'static>;
 
 /// Light-theme control bar: inline search, colored partition pills, and folder actions.
 pub struct ControlBar<'a> {
@@ -43,15 +53,7 @@ pub struct ControlBar<'a> {
     pub hovered: Option<&'a ControlHoverTarget>,
     pub search_input: Option<&'a Entity<TextInput>>,
     pub folder_input: Option<&'a Entity<TextInput>>,
-    pub on_hover: ControlHoverCallback,
-    pub on_search_click: SimpleActionCallback,
-    pub on_search_confirm: SimpleActionCallback,
-    pub on_search_close: SimpleActionCallback,
-    pub on_folder_click: FolderClickCallback,
-    pub on_folder_context_menu: FolderContextMenuCallback,
-    pub on_add_folder_click: SimpleActionCallback,
-    pub on_folder_input_confirm: SimpleActionCallback,
-    pub on_folder_input_close: SimpleActionCallback,
+    pub on_event: ControlBarEventCallback,
     pub theme: ThemeTokens,
 }
 
@@ -63,10 +65,10 @@ impl<'a> ControlBar<'a> {
         icon_bytes: &'static [u8],
         icon_color: Hsla,
         size_px: f32,
-        on_click: Option<SimpleActionCallback>,
+        click_event: Option<ControlBarEvent>,
     ) -> AnyElement {
         let is_hovered = self.hovered == Some(&target);
-        let on_hover = self.on_hover.clone();
+        let on_hover = self.on_event.clone();
         let hover_target = target.clone();
         let target_val = if is_hovered { 1.0_f32 } else { 0.0_f32 };
         let soft_shadow: Hsla = self.theme.shadow_soft.into();
@@ -75,14 +77,19 @@ impl<'a> ControlBar<'a> {
             .id(id)
             .flex_shrink_0()
             .cursor_pointer()
-            .on_hover(move |hovered, _window, cx| {
-                on_hover(hover_target.clone(), *hovered, cx);
+            .on_hover(move |hovered, window, cx| {
+                on_hover(
+                    ControlBarEvent::Hover(hover_target.clone(), *hovered),
+                    window,
+                    cx,
+                );
             });
 
-        if let Some(on_click) = on_click {
+        if let Some(event) = click_event {
+            let on_click = self.on_event.clone();
             btn = btn.on_click(move |_event, window, cx| {
                 cx.stop_propagation();
-                on_click(window, cx);
+                on_click(event.clone(), window, cx);
             });
         }
 
@@ -135,10 +142,12 @@ impl<'a> ControlBar<'a> {
         width_px: f32,
         confirm_color: Hsla,
         input: &Entity<TextInput>,
-        on_confirm: SimpleActionCallback,
-        on_close: SimpleActionCallback,
+        confirm_event: ControlBarEvent,
+        close_event: ControlBarEvent,
     ) -> AnyElement {
         let hover_bg: Hsla = self.theme.border.into();
+        let on_confirm = self.on_event.clone();
+        let on_close = self.on_event.clone();
         div()
             .id(id)
             .flex()
@@ -165,7 +174,7 @@ impl<'a> ControlBar<'a> {
                     .active(move |style| style.bg(confirm_color.opacity(0.24)))
                     .on_click(move |_event, window, cx| {
                         cx.stop_propagation();
-                        on_confirm(window, cx);
+                        on_confirm(confirm_event.clone(), window, cx);
                     })
                     .child(
                         svg()
@@ -188,7 +197,7 @@ impl<'a> ControlBar<'a> {
                     .hover(move |style| style.bg(hover_bg))
                     .on_click(move |_event, window, cx| {
                         cx.stop_propagation();
-                        on_close(window, cx);
+                        on_close(close_event.clone(), window, cx);
                     })
                     .child(
                         svg()
@@ -221,8 +230,8 @@ impl<'a> ControlBar<'a> {
             let target = ControlHoverTarget::Folder(pill.target.clone());
             let is_hovered = self.hovered == Some(&target);
             let target_val = if is_hovered { 1.0_f32 } else { 0.0_f32 };
-            let on_hover = self.on_hover.clone();
-            let on_click = self.on_folder_click.clone();
+            let on_hover = self.on_event.clone();
+            let on_click = self.on_event.clone();
             let click_target = pill.target.clone();
             let is_default = matches!(pill.target, PartitionTarget::Default);
 
@@ -308,20 +317,24 @@ impl<'a> ControlBar<'a> {
                 .id(("folder-pill-slot", index))
                 .flex_shrink_0()
                 .cursor_pointer()
-                .on_hover(move |hovered, _window, cx| {
-                    on_hover(target.clone(), *hovered, cx);
+                .on_hover(move |hovered, window, cx| {
+                    on_hover(ControlBarEvent::Hover(target.clone(), *hovered), window, cx);
                 })
                 .on_click(move |_event, window, cx| {
                     cx.stop_propagation();
-                    on_click(click_target.clone(), window, cx);
+                    on_click(ControlBarEvent::FolderClick(click_target.clone()), window, cx);
                 });
 
             if let PartitionTarget::Folder(folder_id) = &pill.target {
-                let on_context_menu = self.on_folder_context_menu.clone();
+                let on_context_menu = self.on_event.clone();
                 let ctx_folder_id = folder_id.clone();
                 slot = slot.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                     cx.stop_propagation();
-                    on_context_menu(ctx_folder_id.clone(), event.position, window, cx);
+                    on_context_menu(
+                        ControlBarEvent::FolderContextMenu(ctx_folder_id.clone(), event.position),
+                        window,
+                        cx,
+                    );
                 });
             }
 
@@ -334,7 +347,7 @@ impl<'a> ControlBar<'a> {
             icons::SEARCH,
             self.theme.search_icon.into(),
             34.0,
-            Some(self.on_search_click.clone()),
+            Some(ControlBarEvent::SearchClick),
         );
         let add_btn = self.render_icon_button(
             "btn-add-folder",
@@ -342,7 +355,7 @@ impl<'a> ControlBar<'a> {
             icons::PLUS,
             self.theme.action_add.into(),
             32.0,
-            Some(self.on_add_folder_click.clone()),
+            Some(ControlBarEvent::AddFolderClick),
         );
         let more_btn = self.render_icon_button(
             "btn-more",
@@ -369,8 +382,8 @@ impl<'a> ControlBar<'a> {
                 248.0,
                 self.theme.search_icon.into(),
                 search_input,
-                self.on_search_confirm.clone(),
-                self.on_search_close.clone(),
+                ControlBarEvent::SearchConfirm,
+                ControlBarEvent::SearchClose,
             ));
         }
 
@@ -384,8 +397,8 @@ impl<'a> ControlBar<'a> {
                 218.0,
                 self.theme.action_add.into(),
                 folder_input,
-                self.on_folder_input_confirm.clone(),
-                self.on_folder_input_close.clone(),
+                ControlBarEvent::FolderInputConfirm,
+                ControlBarEvent::FolderInputClose,
             ));
         }
 
