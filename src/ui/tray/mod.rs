@@ -17,12 +17,14 @@ use crate::ui::shared::icons;
 pub const APP_TOOLTIP: &str = "PastePaw";
 pub const VERSION_LABEL: &str = concat!("PastePaw v", env!("CARGO_PKG_VERSION"));
 pub const MENU_LABEL_HISTORY: &str = "History Panel";
+pub const MENU_LABEL_SAVE_HISTORY: &str = "Save History";
 pub const MENU_LABEL_SETTINGS: &str = "Settings";
 pub const MENU_LABEL_REPAIR_HOTKEY: &str = "Repair Hotkey";
 pub const MENU_LABEL_QUIT: &str = "Quit";
 
 pub const MENU_ID_VERSION: i32 = 1;
 pub const MENU_ID_HISTORY: i32 = 2;
+pub const MENU_ID_SAVE_HISTORY: i32 = 7;
 pub const MENU_ID_SETTINGS: i32 = 3;
 pub const MENU_ID_REPAIR_HOTKEY: i32 = 4;
 pub const MENU_ID_SEPARATOR: i32 = 5;
@@ -32,6 +34,7 @@ pub const MENU_ID_QUIT: i32 = 6;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayEvent {
     ToggleHistory,
+    SaveHistory,
     OpenSettings,
     RepairHotkey,
     Quit,
@@ -51,6 +54,7 @@ pub(super) fn tray_icon_png(is_dark_panel: bool) -> &'static [u8] {
 pub(super) fn event_for_menu_id(id: i32) -> Option<TrayEvent> {
     match id {
         MENU_ID_HISTORY => Some(TrayEvent::ToggleHistory),
+        MENU_ID_SAVE_HISTORY => Some(TrayEvent::SaveHistory),
         MENU_ID_SETTINGS => Some(TrayEvent::OpenSettings),
         MENU_ID_REPAIR_HOTKEY => Some(TrayEvent::RepairHotkey),
         MENU_ID_QUIT => Some(TrayEvent::Quit),
@@ -85,6 +89,10 @@ mod tests {
         assert_eq!(
             event_for_menu_id(MENU_ID_HISTORY),
             Some(TrayEvent::ToggleHistory)
+        );
+        assert_eq!(
+            event_for_menu_id(MENU_ID_SAVE_HISTORY),
+            Some(TrayEvent::SaveHistory)
         );
         assert_eq!(
             event_for_menu_id(MENU_ID_SETTINGS),

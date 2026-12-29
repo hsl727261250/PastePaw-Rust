@@ -3575,9 +3575,15 @@ name = "pastepaw-rust"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "dirs",
  "gpui",
  "gpui_platform",
+ "md-5",
+ "memchr",
  "png",
+ "serde",
+ "serde_json",
+ "uuid",
  "windows-sys 0.61.2",
  "winresource",
  "zbus 5.19.1",

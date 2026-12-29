@@ -1,22 +1,30 @@
 # PastePaw
 
-PastePaw is a local clipboard history manager targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**. It captures text and images the user copies, lets the user select items to auto-paste into the previous app, and lets the user ask AI about selected text clips.
+PastePaw is a local clipboard history manager targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**. It captures text and images the user copies, organizes them into **Default History** or user-created **Folder**s, lets the user select items to auto-paste into the previous app, and lets the user ask AI about selected text clips.
 
-> **Current stage:** UI-only (`src/ui/` divided into `tray/`, `settings/`, `history/`, `ai/`, `shared/`, and `window_shell/`). Core modules (`app`, `domain`, `infra`, `platform`) are intentionally removed while the GPUI interface is completed. The domain terms below are preserved for the later core implementation stage.
+> **Current stage:** Core history management (`src/core/`) provides in-memory partitions, single-partition search, and JSONL + external PNG persistence with manual save; the GPUI interface (`src/ui/`) still renders preview demo data until wired up.
 
 ## Language
 
 **Clip**:
-A single captured snapshot of clipboard content, deduplicated by its **Content Hash**.
+A single captured snapshot of clipboard content, owned exclusively by either **Default History** or one **Folder**, and identified by its **Content Hash** for deduplication in **Default History**.
 _Avoid_: Record, entry, item (when referring to the domain entity)
 
 **Clip Content**:
-The payload of a **Clip**, limited initially to plain text or a PNG image.
+The payload of a **Clip**, limited initially to plain text or a reference to an external PNG image file.
 _Avoid_: Blob, raw data, payload string
 
 **Content Hash**:
-The fingerprint computed from a **Clip**'s canonical content bytes, used to ignore unchanged clipboard events and deduplicate repeated copies.
+The MD5 fingerprint computed from a **Clip**'s canonical content bytes, used to deduplicate repeated copies inside **Default History**, deduplicate moves into a **Folder**, and name external PNG image files.
 _Avoid_: Checksum, signature
+
+**Default History**:
+The built-in clipboard history partition that receives newly captured **Clip**s, deduplicates by **Content Hash**, and caps unpinned **Clip**s at 1,000.
+_Avoid_: All Clips, All View, global list
+
+**Folder**:
+A user-created named partition that owns its **Clip**s separately from **Default History** with no automatic eviction cap, persisted in its own file and loaded on demand.
+_Avoid_: Category, tag, group
 
 **Self-Paste**:
 Writing an existing **Clip** back to the system clipboard from inside PastePaw itself, which must not be re-ingested as a new **Clip**.
@@ -30,4 +38,4 @@ _Avoid_: Shortcut (reserve "hotkey" for toggling PastePaw)
 A user prompt paired with a selected text **Clip**'s content, sent to an OpenAI-compatible endpoint to produce an answer.
 _Avoid_: Job, command
 
-> Previewed in UI only (`src/ui/history/demo.rs` & `src/ui/tray/`): Folders, All View, Source App display, system tray icon and context menu, minimal Settings window shell. Deferred until after UI stage: core storage/capture/auto-paste/AI modules, Rich Text (HTML/RTF), Ghost Clip, Ignored App, Stable Hash, Retention Policy, persisted AI annotations, multi-theme switching, i18n, updater.
+> Deferred: system clipboard capture and **Self-Paste** suppression, wiring `MainView` to `src/core/`, **Clip** editing, Rich Text (HTML/RTF), Ghost Clip, Ignored App, Retention Policy UI, automatic background saving, persisted AI annotations, multi-theme switching, i18n, updater.

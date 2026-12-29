@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use gpui::{App, QuitMode, WindowHandle, prelude::*};
 use gpui_platform::application;
 
+use pastepaw_rust::core::HistoryStore;
 use pastepaw_rust::ui::history::MainView;
 use pastepaw_rust::ui::hotkey::{self, HotkeyEvent};
 use pastepaw_rust::ui::settings::SettingsView;
@@ -17,6 +18,7 @@ use pastepaw_rust::ui::window_shell;
 
 enum ShellEvent {
     ToggleHistory,
+    SaveHistory,
     OpenSettings,
     RepairHotkey,
     Quit,
@@ -39,6 +41,14 @@ fn main() -> ExitCode {
         }
     };
 
+    let mut history_store = match HistoryStore::open_default() {
+        Ok(store) => Some(store),
+        Err(err) => {
+            eprintln!("pastepaw-rust: failed to load history store: {err}");
+            None
+        }
+    };
+
     application()
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
@@ -51,6 +61,7 @@ fn main() -> ExitCode {
                 while let Ok(event) = tray_events.recv().await {
                     let shell_event = match event {
                         TrayEvent::ToggleHistory => ShellEvent::ToggleHistory,
+                        TrayEvent::SaveHistory => ShellEvent::SaveHistory,
                         TrayEvent::OpenSettings => ShellEvent::OpenSettings,
                         TrayEvent::RepairHotkey => ShellEvent::RepairHotkey,
                         TrayEvent::Quit => ShellEvent::Quit,
@@ -111,6 +122,27 @@ fn main() -> ExitCode {
                                         eprintln!("pastepaw-rust: failed to open history panel: {err:#}");
                                     }
                                 }
+                            }
+                        }
+                        ShellEvent::SaveHistory => {
+                            if let Some(store) = history_store.as_mut() {
+                                match store.save() {
+                                    Ok(report) => {
+                                        eprintln!(
+                                            "pastepaw-rust: saved history (default={}, folders_saved={}, folders_deleted={}, meta={}, images_deleted={})",
+                                            report.default_saved,
+                                            report.folders_saved,
+                                            report.folders_deleted,
+                                            report.folders_meta_saved,
+                                            report.images_deleted
+                                        );
+                                    }
+                                    Err(err) => {
+                                        eprintln!("pastepaw-rust: failed to save history: {err}");
+                                    }
+                                }
+                            } else {
+                                eprintln!("pastepaw-rust: history store is unavailable");
                             }
                         }
                         ShellEvent::OpenSettings => {

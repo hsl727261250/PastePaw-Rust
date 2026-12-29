@@ -5,8 +5,8 @@ Rewriting `/home/hsl/project/PastePaw` (Tauri 2 + React + Windows-only, GPL-3.0)
 ## 1. Current Stage: UI Only
 
 The project is currently focused solely on completing the **GPUI UI layer** and desktop shell interactions using local demo data:
-- Core modules (`src/app/`, `src/domain/`, `src/infra/`, `src/platform/`) are removed for now.
-- Storage, clipboard capture, deduplication, and AI requests are deferred until the UI is finished.
+- Storage uses per-folder JSONL files and external MD5-named PNGs under `~/.pastepaw-rust/history/` (see [ADR-0001](adr/0001-jsonl-per-folder-storage.md)); `src/core/` implements clipboard history management, lazy folder loading, single-partition search, and manual save.
+- System clipboard capture, deduplication hooks, AI requests, and wiring `MainView` to `src/core/` are deferred until the UI wiring stage.
 - Clip cards support **Copy** (context menu or header copy icon, keeping the panel open with a brief checkmark indicator) via GPUI's `write_to_clipboard`, **Left-Click / Enter** auto-paste (writes clipboard, closes panel, calls `window_shell::restore_focus()`, and injects `Shift+Insert` via `src/ui/paste/`), and **Left / Right** arrow navigation with automatic horizontal scrolling.
 - Global `Win+V` / `Super+V` hotkey interception is active on startup (zero extra configuration) via `src/ui/hotkey/` and can be re-run from the tray menu's **Repair Hotkey** item.
 - The app runs with `QuitMode::Explicit`: launching enters the system tray without opening any window, closing a window does not terminate the process, and only **Quit** in the tray menu exits.
@@ -41,10 +41,16 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 ├── build.rs                         # Windows-only `winresource` embedding `icon.ico` as resource ID `1`
 ├── LICENSE                          # GNU GPLv3
 ├── README.md                        # Overview, tray behavior, GPLv3 & PastePaw attribution
-└── src/
-    ├── lib.rs                       # Exports `ui` only
-    ├── main.rs                      # Single-instance guard + `QuitMode::Explicit` entrypoint coordinating tray, history, and settings windows
-    └── ui/
+├── src/
+│   ├── lib.rs                       # Exports `core` and `ui`
+│   ├── main.rs                      # Single-instance guard + `QuitMode::Explicit` entrypoint coordinating `HistoryStore` (startup load / manual save), tray, history, and settings windows
+│   ├── core/                        # Clipboard history management core (capability-partitioned)
+│   │   ├── mod.rs                   # HistoryStore facade (default ClipList + lazy Folders + manual save)
+│   │   ├── clip/mod.rs              # Clip, ClipId, ClipKind, ContentHash (MD5), TimestampMs, ClipList
+│   │   ├── folder/mod.rs            # FolderId, FolderMeta, Folder (lazy load state + Option<ClipList>)
+│   │   ├── search/mod.rs            # SearchIndex (lowercased text, trim, phrase/word memmem + bounded subsequence)
+│   │   └── file_io/                 # ~/.pastepaw-rust/history/ paths, atomic JSONL rewrite, immediate PNG write & orphan scan
+│   └── ui/
         ├── single_instance/         # Per-session single-instance lock & GPUI startup notice dialog
         │   ├── mod.rs               # AcquireResult, NoticeSpec/NoticeView, `acquire()`, `show_notice()`
         │   ├── linux.rs             # `File::try_lock()` on `$XDG_RUNTIME_DIR/pastepaw-rust.lock`
@@ -108,7 +114,7 @@ The project is currently focused solely on completing the **GPUI UI layer** and 
 ### `src/ui/tray/`
 
 Both platforms expose the same interaction contract:
-- **Left single-click / Right single-click**: open context menu (`PastePaw v0.1.0` disabled, `History Panel` toggle, `Settings` open/focus singleton, `Repair Hotkey` re-runs hotkey binding, separator, `Quit`).
+- **Left single-click / Right single-click**: open context menu (`PastePaw v0.1.0` disabled, `History Panel` toggle, `Save History` manual JSONL flush, `Settings` open/focus singleton, `Repair Hotkey` re-runs hotkey binding, separator, `Quit`).
 - **Left double-click**: open/focus Settings window (`TrayEvent::OpenSettings`).
 - **Tray icon appearance**: dynamically picks `tray_white.png` for dark panels/taskbars and `tray.png` for light panels/taskbars, falling back to `tray_white.png` if detection fails.
 
@@ -138,7 +144,8 @@ Both platforms start intercepting `Win+V` / `Super+V` automatically on launch an
 
 ## 5. Deferred Core Work
 
-- Clipboard capture & deduplication (`ContentHash`, `Self-Paste`)
-- SQLite metadata storage & on-disk PNG storage
+- Clipboard capture & `Self-Paste` suppression wired to `src/core::HistoryStore`
+- Wiring `src/ui/history/MainView` from `demo.rs` to `src/core::HistoryStore`
+- **Clip** editing & automatic/background save triggers
 - OpenAI-compatible AI client & settings persistence
 - Future platform adapters under `src/platform/{linux,windows}/` kept separate from `gpui`
