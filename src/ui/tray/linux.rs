@@ -140,7 +140,8 @@ impl StatusNotifierItem {
         let _ = self.tx.try_send(TrayEvent::OpenSettings);
     }
 
-    fn provide_xdg_activation_token(&self, _token: &str) {}
+    // Intentionally omit `ProvideXdgActivationToken` so ubuntu-appindicators
+    // receives UnknownMethod, cancels its startup-notification cursor, and skips future tokens.
 
     fn secondary_activate(&self, _x: i32, _y: i32) {}
 
