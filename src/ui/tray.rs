@@ -170,22 +170,22 @@ mod tests {
 
         assert!(should_use_light_icon(ThemeMode::Light, TrayIconMode::Light, false));
         assert!(!should_use_light_icon(ThemeMode::Dark, TrayIconMode::Dark, true));
-        assert!(!should_use_light_icon(
+        assert!(should_use_light_icon(
             ThemeMode::Light,
             TrayIconMode::FollowTheme,
             true
         ));
-        assert!(should_use_light_icon(
+        assert!(!should_use_light_icon(
             ThemeMode::Dark,
             TrayIconMode::FollowTheme,
             false
         ));
-        assert!(!should_use_light_icon(
+        assert!(should_use_light_icon(
             ThemeMode::System,
             TrayIconMode::FollowTheme,
             false
         ));
-        assert!(should_use_light_icon(
+        assert!(!should_use_light_icon(
             ThemeMode::System,
             TrayIconMode::FollowTheme,
             true

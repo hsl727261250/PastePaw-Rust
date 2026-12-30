@@ -57,7 +57,7 @@
 | TC-TRY-01 | 双平台 | P0 | 单击/右键弹出托盘菜单 | 程序已运行 | 左键单击或右键单击托盘图标 | 菜单依次显示：`PastePaw v0.1.0`（禁用不可点）、`History Panel`、`Save History`、`Settings`、分隔线、`Quit`（不含 `Repair Hotkey`）。 |
 | TC-TRY-02 | 双平台 | P0 | 双击托盘图标打开设置 | 程序已运行 | 左键双击托盘图标 | 打开 `PastePaw Settings` 窗口；再次双击仅聚焦已有窗口，不重复打开。 |
 | TC-TRY-03 | 双平台 | P1 | 托盘 `History Panel` 切换开关 | 程序已运行 | 点击 `History Panel` 一次，再点击一次 | 第一次在底部打开历史面板并聚焦；第二次关闭面板并尝试恢复此前窗口焦点。 |
-| TC-TRY-04 | 双平台 | P1 | 托盘图标随系统浅/深色主题切换 | 程序已运行 | 在系统设置中切换深色 ↔ 浅色主题（Win 任务栏主题 / Linux portal color-scheme） | 深色面板/任务栏显示白色爪印 `tray_white.png`；浅色面板/任务栏显示深色爪印 `tray.png`；实时刷新无需重启。 |
+| TC-TRY-04 | 双平台 | P1 | 托盘图标随系统浅/深色主题切换 | 程序已运行 | 在系统设置中切换深色 ↔ 浅色主题（Win 任务栏主题 / Linux portal color-scheme） | 跟随主题时，浅色主题显示浅色（白色爪印）`tray_white.png`；深色主题显示深色爪印 `tray.png`；实时刷新无需重启。 |
 | TC-TRY-05 | Win | P1 | Explorer 重启后托盘自动恢复 | 程序已运行 | 结束并重启 `explorer.exe` | 收到 `TaskbarCreated` 后托盘图标自动重新出现，菜单各项功能正常。 |
 
 ### 2.3 全局热键与面板窗口形态

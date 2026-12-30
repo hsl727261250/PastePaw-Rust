@@ -116,7 +116,7 @@ impl TrayIconMode {
         match self {
             Self::Light => true,
             Self::Dark => false,
-            Self::FollowTheme => resolved_theme.is_dark(),
+            Self::FollowTheme => matches!(resolved_theme, ResolvedTheme::Light),
         }
     }
 }
@@ -523,8 +523,8 @@ mod tests {
 
         assert!(TrayIconMode::Light.use_light_icon(ResolvedTheme::Light));
         assert!(!TrayIconMode::Dark.use_light_icon(ResolvedTheme::Dark));
-        assert!(!TrayIconMode::FollowTheme.use_light_icon(ResolvedTheme::Light));
-        assert!(TrayIconMode::FollowTheme.use_light_icon(ResolvedTheme::Dark));
+        assert!(TrayIconMode::FollowTheme.use_light_icon(ResolvedTheme::Light));
+        assert!(!TrayIconMode::FollowTheme.use_light_icon(ResolvedTheme::Dark));
     }
 
     #[test]

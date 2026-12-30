@@ -137,7 +137,7 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
 Both platforms expose the same interaction contract:
 - **Left single-click / Right single-click**: open context menu (`PastePaw v0.1.0` disabled, `History Panel` toggle, `Save History` manual JSONL flush, `Settings` open/focus singleton, separator, `Quit`).
 - **Left double-click**: open/focus Settings window (`TrayEvent::OpenSettings`).
-- **Tray icon appearance**: configured in Settings via `TrayIconMode` (`light` = white paw `tray_white.png`, `dark` = dark paw `tray.png`, `follow_theme` default = follows the app's resolved theme: light app -> dark paw `tray.png`, dark app -> white paw `tray_white.png`). When `theme = system` and `tray_icon = follow_theme`, OS app-appearance changes update the tray icon even with no windows open.
+- **Tray icon appearance**: configured in Settings via `TrayIconMode` (`light` = white paw `tray_white.png`, `dark` = dark paw `tray.png`, `follow_theme` default = follows the app's resolved theme: light app -> white paw `tray_white.png`, dark app -> dark paw `tray.png`). When `theme = system` and `tray_icon = follow_theme`, OS app-appearance changes update the tray icon even with no windows open.
 
 | Target | Module | Implementation |
 | --- | --- | --- |
