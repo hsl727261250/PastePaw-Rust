@@ -2,8 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    ClipboardItem, Context, Entity, FocusHandle, Image, ImageFormat, KeyDownEvent, Pixels, Point,
-    ScrollEvent, Subscription, Window, div, prelude::*, px,
+    ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, Image, ImageFormat,
+    KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels, Point, ScrollEvent, Subscription,
+    Window, div, prelude::*, px, rgb,
 };
 
 use crate::core::clipboard::{self, WriteOutcome};
@@ -16,16 +17,18 @@ use crate::ui::history::context_menu::{
     FolderContextMenu, FolderContextMenuState, FolderMenuAction, FolderMenuEvent, MenuAction,
 };
 use crate::ui::history::control_bar::{
-    ControlBar, ControlBarEvent, ControlHoverTarget, FolderPill,
+    ControlBar, ControlBarEvent, ControlHoverTarget, FolderPill, SearchMode,
 };
 use crate::ui::history::text_input::TextInput;
 use crate::ui::paste;
 use crate::ui::shared::icons;
 use crate::ui::shared::layout;
-use crate::ui::shared::theme::ThemeTokens;
+use crate::ui::shared::theme::{self, ThemeTokens};
 use crate::ui::window_shell;
 
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(1);
+const INLINE_RENAME_MIN_WIDTH: f32 = 56.0;
+const INLINE_RENAME_MAX_WIDTH: f32 = 220.0;
 
 /// Tracks which interactive item currently holds pointer hover focus.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +66,7 @@ pub struct MainView {
     copied_clip_id: Option<ClipId>,
     copied_feedback_generation: u64,
     menu: Option<ActiveMenu>,
-    search_open: bool,
+    search_mode: SearchMode,
     search_query: String,
     search_input: Entity<TextInput>,
     folder_input_mode: Option<FolderInputMode>,
@@ -73,6 +76,9 @@ pub struct MainView {
     focus_handle: FocusHandle,
     was_active: bool,
     _activation_subscription: Subscription,
+    _search_focus_subscription: Subscription,
+    _search_blur_subscription: Subscription,
+    _folder_blur_subscription: Subscription,
     _store_subscription: Subscription,
 }
 
@@ -94,16 +100,10 @@ impl MainView {
 
         let weak_view = cx.weak_entity();
         search_input.update(cx, |input, _| {
-            let on_change_view = weak_view.clone();
             let on_submit_view = weak_view.clone();
             let on_cancel_view = weak_view.clone();
             input.set_callbacks(
-                Some(Arc::new(move |text, _window, cx| {
-                    let query = text.to_string();
-                    let _ = on_change_view.update(cx, |this, cx| {
-                        this.set_search_query(query, cx);
-                    });
-                })),
+                None,
                 Some(Arc::new(move |text, window, cx| {
                     let query = text.to_string();
                     let _ = on_submit_view.update(cx, |this, cx| {
@@ -112,7 +112,7 @@ impl MainView {
                 })),
                 Some(Arc::new(move |window, cx| {
                     let _ = on_cancel_view.update(cx, |this, cx| {
-                        this.close_search(window, cx);
+                        this.abandon_search_if_editing(true, window, cx);
                     });
                 })),
             );
@@ -146,8 +146,32 @@ impl MainView {
                     this.was_active = true;
                 } else if this.was_active {
                     this.was_active = false;
+                    // Discard any unsubmitted inline rename draft when the panel loses activation.
+                    if matches!(this.folder_input_mode, Some(FolderInputMode::Rename(_))) {
+                        this.folder_input_mode = None;
+                    }
                     window.remove_window();
                 }
+            });
+
+        let search_focus_handle = search_input.read(cx).focus_handle(cx);
+        let _search_focus_subscription =
+            cx.on_focus(&search_focus_handle, window, |this, window, cx| {
+                if this.search_mode == SearchMode::Confirmed {
+                    this.discard_folder_input(window, cx);
+                    this.search_mode = SearchMode::Editing;
+                    cx.notify();
+                }
+            });
+        let _search_blur_subscription =
+            cx.on_blur(&search_focus_handle, window, |this, window, cx| {
+                this.abandon_search_if_editing(false, window, cx);
+            });
+
+        let folder_focus_handle = folder_input.read(cx).focus_handle(cx);
+        let _folder_blur_subscription =
+            cx.on_blur(&folder_focus_handle, window, |this, window, cx| {
+                this.discard_folder_input(window, cx);
             });
 
         let store_subscription = cx.observe(&store, |this, _, cx| {
@@ -164,7 +188,7 @@ impl MainView {
             copied_clip_id: None,
             copied_feedback_generation: 0,
             menu: None,
-            search_open: false,
+            search_mode: SearchMode::Closed,
             search_query: String::new(),
             search_input,
             folder_input_mode: None,
@@ -174,6 +198,9 @@ impl MainView {
             focus_handle,
             was_active,
             _activation_subscription: activation_subscription,
+            _search_focus_subscription,
+            _search_blur_subscription,
+            _folder_blur_subscription,
             _store_subscription: store_subscription,
         };
         view.refresh_from_store(None, cx);
@@ -233,12 +260,14 @@ impl MainView {
             folders.push(FolderPill {
                 target: PartitionTarget::Default,
                 name: crate::ui::i18n::strings().history_default_pill.to_string(),
+                color: None,
                 count: Some(store.default_clips().len()),
             });
             for folder in store.folders() {
                 folders.push(FolderPill {
                     target: PartitionTarget::Folder(folder.meta.id.clone()),
                     name: folder.meta.name.clone(),
+                    color: Some(folder.meta.color),
                     count: folder.clips().map(|list| list.len()),
                 });
             }
@@ -246,6 +275,14 @@ impl MainView {
         });
 
         self.folders = folders;
+        if let Some(FolderInputMode::Rename(editing_id)) = &self.folder_input_mode
+            && !self
+                .folders
+                .iter()
+                .any(|pill| matches!(&pill.target, PartitionTarget::Folder(id) if id == editing_id))
+        {
+            self.folder_input_mode = None;
+        }
         match clips_result {
             Ok(clips) => {
                 let empty_state = if !self.search_query.trim().is_empty() {
@@ -286,59 +323,87 @@ impl MainView {
     }
 
     fn submit_search(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+        if query.trim().is_empty() {
+            self.search_input.update(cx, |input, cx| {
+                input.focus(window, cx);
+            });
+            return;
+        }
         self.search_query = query;
+        // Transition out of `Editing` before shifting focus so `on_blur` does not roll back.
+        self.search_mode = SearchMode::Confirmed;
         self.menu = None;
+        self.clip_list.clear_selection();
         self.clip_list.reset_scroll();
         self.refresh_from_store(None, cx);
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
-    fn set_search_query(&mut self, query: String, cx: &mut Context<Self>) {
-        if self.search_query == query {
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_folder_input_if_active(window, cx);
+        self.menu = None;
+        let previous_mode = self.search_mode;
+        self.search_mode = SearchMode::Editing;
+        self.search_input.update(cx, |input, cx| {
+            if previous_mode == SearchMode::Closed {
+                input.clear(window, cx);
+            } else {
+                input.select_all_text(window, cx);
+            }
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn abandon_search_if_editing(
+        &mut self,
+        restore_focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_mode != SearchMode::Editing {
             return;
         }
-        self.search_query = query;
-        self.menu = None;
-        self.clip_list.reset_scroll();
-        self.refresh_from_store(None, cx);
-        cx.notify();
-    }
-
-    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
-        self.folder_input_mode = None;
-        if !self.search_open {
-            self.search_open = true;
+        if self.search_query.is_empty() {
+            self.search_mode = SearchMode::Closed;
             self.search_input.update(cx, |input, cx| {
-                input.focus(window, cx);
+                input.clear(window, cx);
             });
         } else {
+            let committed = self.search_query.clone();
+            self.search_mode = SearchMode::Confirmed;
             self.search_input.update(cx, |input, cx| {
-                input.select_all_text(window, cx);
-                input.focus(window, cx);
+                input.set_text(committed, window, cx);
             });
+        }
+        if restore_focus {
+            self.focus_handle.focus(window, cx);
         }
         cx.notify();
     }
 
-    fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search_open {
-            self.close_search(window, cx);
-        } else {
-            self.open_search(window, cx);
+    fn handle_search_button_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.search_mode {
+            SearchMode::Closed => self.open_search(window, cx),
+            SearchMode::Editing => {
+                let query = self.search_input.read(cx).text().to_string();
+                self.submit_search(query, window, cx);
+            }
+            SearchMode::Confirmed => self.close_search(window, cx),
         }
     }
 
     fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let changed = self.search_open || !self.search_query.is_empty();
-        self.search_open = false;
+        let changed = self.search_mode != SearchMode::Closed || !self.search_query.is_empty();
+        self.search_mode = SearchMode::Closed;
         self.search_query.clear();
         self.search_input.update(cx, |input, cx| {
             input.clear(window, cx);
         });
         self.focus_handle.focus(window, cx);
         if changed {
+            self.clip_list.clear_selection();
             self.clip_list.reset_scroll();
             self.refresh_from_store(None, cx);
             cx.notify();
@@ -351,10 +416,11 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_folder_input_if_active(window, cx);
+        self.abandon_search_if_editing(false, window, cx);
         self.menu = None;
-        self.folder_input_mode = None;
         let same_partition = self.selected_partition == target;
-        let had_search = self.search_open || !self.search_query.is_empty();
+        let had_search = self.search_mode != SearchMode::Closed || !self.search_query.is_empty();
         if same_partition && !had_search {
             cx.notify();
             return;
@@ -362,7 +428,7 @@ impl MainView {
 
         self.selected_partition = target.clone();
         tracing::debug!(partition = ?target, "switched history partition");
-        self.search_open = false;
+        self.search_mode = SearchMode::Closed;
         self.search_query.clear();
         self.search_input.update(cx, |input, cx| {
             input.clear(window, cx);
@@ -375,15 +441,16 @@ impl MainView {
     }
 
     fn open_create_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.abandon_search_if_editing(false, window, cx);
+        self.cancel_folder_input_if_active(window, cx);
         self.menu = None;
-        if self.folder_input_mode == Some(FolderInputMode::Create) {
-            self.close_folder_input(window, cx);
-            return;
-        }
-        self.search_open = false;
         self.folder_input_mode = Some(FolderInputMode::Create);
         let placeholder = crate::ui::i18n::strings().history_folder_new_placeholder.clone();
         self.folder_input.update(cx, |input, cx| {
+            input.set_borderless(false);
+            input.set_auto_width(None);
+            input.set_text_color(None);
+            input.set_font_weight(None);
             input.set_placeholder(placeholder, cx);
             input.clear(window, cx);
             input.focus(window, cx);
@@ -397,25 +464,79 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current_name = self
+        self.abandon_search_if_editing(false, window, cx);
+        self.cancel_folder_input_if_active(window, cx);
+        let (current_name, base_bg): (String, Hsla) = self
             .folders
             .iter()
             .find(|pill| pill.target == PartitionTarget::Folder(folder_id.clone()))
-            .map(|pill| pill.name.clone())
-            .unwrap_or_default();
+            .map(|pill| {
+                let bg = pill
+                    .color
+                    .map(|hex| rgb(hex).into())
+                    .unwrap_or_else(|| self.theme.pill_all_active.into());
+                (pill.name.clone(), bg)
+            })
+            .unwrap_or_else(|| (String::new(), self.theme.pill_all_active.into()));
+        let is_active = self.selected_partition == PartitionTarget::Folder(folder_id.clone());
+        let pill_text_color: Hsla = if theme::is_light_background(base_bg) {
+            self.theme.header_ink.into()
+        } else {
+            self.theme.pill_text.into()
+        };
+        let font_weight = if is_active {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        };
         self.menu = None;
-        self.search_open = false;
         self.folder_input_mode = Some(FolderInputMode::Rename(folder_id));
         let placeholder = crate::ui::i18n::strings()
             .history_folder_rename_placeholder
             .clone();
         self.folder_input.update(cx, |input, cx| {
+            input.set_borderless(true);
+            input.set_auto_width(Some((
+                px(INLINE_RENAME_MIN_WIDTH),
+                px(INLINE_RENAME_MAX_WIDTH),
+            )));
+            input.set_text_color(Some(pill_text_color));
+            input.set_font_weight(Some(font_weight));
             input.set_placeholder(placeholder, cx);
             input.set_text(current_name, window, cx);
             input.select_all_text(window, cx);
             input.focus(window, cx);
         });
         cx.notify();
+    }
+
+    fn discard_folder_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.folder_input_mode.take().is_some() {
+            self.folder_input.update(cx, |input, cx| {
+                input.clear(window, cx);
+            });
+            cx.notify();
+        }
+    }
+
+    fn cancel_folder_input_if_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.folder_input_mode.is_some() {
+            self.close_folder_input(window, cx);
+        }
+    }
+
+    fn discard_active_inputs(
+        &mut self,
+        restore_focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.abandon_search_if_editing(restore_focus, window, cx);
+        if restore_focus {
+            self.cancel_folder_input_if_active(window, cx);
+        } else {
+            self.discard_folder_input(window, cx);
+        }
     }
 
     fn close_folder_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -429,21 +550,31 @@ impl MainView {
     }
 
     fn submit_folder_input(&mut self, raw_name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mode) = self.folder_input_mode.take() else {
+        let Some(mode) = self.folder_input_mode.clone() else {
             return;
         };
         let trimmed = raw_name.trim().to_string();
-        if !trimmed.is_empty() {
-            self.store.update(cx, |store, _| match mode {
-                FolderInputMode::Create => {
-                    store.create_folder(trimmed, TimestampMs::now());
-                }
-                FolderInputMode::Rename(folder_id) => {
-                    store.rename_folder(&folder_id, trimmed);
-                }
-            });
-            self.refresh_from_store(None, cx);
+        if trimmed.is_empty() {
+            if matches!(mode, FolderInputMode::Create) {
+                self.folder_input.update(cx, |input, cx| {
+                    input.focus(window, cx);
+                });
+                return;
+            }
+            self.close_folder_input(window, cx);
+            return;
         }
+        self.folder_input_mode = None;
+        self.store.update(cx, |store, _| match mode {
+            FolderInputMode::Create => {
+                let color = theme::web_safe_color_hex_for_name(&trimmed);
+                store.create_folder(trimmed, color, TimestampMs::now());
+            }
+            FolderInputMode::Rename(folder_id) => {
+                store.rename_folder(&folder_id, trimmed);
+            }
+        });
+        self.refresh_from_store(None, cx);
         self.folder_input.update(cx, |input, cx| {
             input.clear(window, cx);
         });
@@ -464,6 +595,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.discard_active_inputs(true, window, cx);
         self.menu = Some(ActiveMenu::Folder(FolderContextMenuState {
             folder_id,
             position,
@@ -486,6 +618,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.discard_active_inputs(true, window, cx);
         let clip_pinned = self
             .clip_list
             .find(&clip_id)
@@ -511,22 +644,23 @@ impl MainView {
             ControlBarEvent::Hover(target, hovered) => {
                 self.set_hovered(HoveredTarget::Control(target), hovered, cx);
             }
-            ControlBarEvent::SearchClick => self.toggle_search(window, cx),
-            ControlBarEvent::SearchConfirm => {
-                let query = self.search_input.read(cx).text().to_string();
-                self.submit_search(query, window, cx);
-            }
-            ControlBarEvent::SearchClose => self.close_search(window, cx),
+            ControlBarEvent::SearchClick => self.handle_search_button_click(window, cx),
             ControlBarEvent::FolderClick(target) => self.switch_partition(target, window, cx),
             ControlBarEvent::FolderContextMenu(folder_id, position) => {
                 self.open_folder_menu(folder_id, position, window, cx);
             }
-            ControlBarEvent::AddFolderClick => self.open_create_folder(window, cx),
+            ControlBarEvent::AddFolderClick => {
+                if self.folder_input_mode == Some(FolderInputMode::Create) {
+                    let name = self.folder_input.read(cx).text().to_string();
+                    self.submit_folder_input(name, window, cx);
+                } else {
+                    self.open_create_folder(window, cx);
+                }
+            }
             ControlBarEvent::FolderInputConfirm => {
                 let name = self.folder_input.read(cx).text().to_string();
                 self.submit_folder_input(name, window, cx);
             }
-            ControlBarEvent::FolderInputClose => self.close_folder_input(window, cx),
         }
     }
 
@@ -547,7 +681,10 @@ impl MainView {
                 }
                 self.paste_clip(&clip_id, window, cx);
             }
-            ClipCardEvent::Copy(clip_id) => self.copy_clip_with_feedback(clip_id, cx),
+            ClipCardEvent::Copy(clip_id) => {
+                self.discard_active_inputs(true, window, cx);
+                self.copy_clip_with_feedback(clip_id, cx);
+            }
             ClipCardEvent::ContextMenu(clip_id, clip_kind, position) => {
                 self.open_clip_menu(clip_id, clip_kind, position, window, cx);
             }
@@ -692,7 +829,7 @@ impl MainView {
                         });
                         if self.selected_partition == PartitionTarget::Folder(menu.folder_id) {
                             self.selected_partition = PartitionTarget::Default;
-                            self.search_open = false;
+                            self.search_mode = SearchMode::Closed;
                             self.search_query.clear();
                             self.search_input.update(cx, |input, cx| {
                                 input.clear(window, cx);
@@ -791,6 +928,20 @@ impl MainView {
         paste::send_paste();
     }
 
+    fn start_type_to_search(
+        &mut self,
+        initial_text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_mode = SearchMode::Editing;
+        self.search_input.update(cx, |input, cx| {
+            input.set_text(initial_text.to_string(), window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
     fn close_overlay(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.overlay, ActiveOverlay::None) {
             self.overlay = ActiveOverlay::None;
@@ -821,8 +972,8 @@ impl MainView {
                 } else if self.folder_input_mode.is_some() {
                     self.close_folder_input(window, cx);
                     cx.stop_propagation();
-                } else if self.search_open || !self.search_query.is_empty() {
-                    self.close_search(window, cx);
+                } else if self.search_mode == SearchMode::Editing {
+                    self.abandon_search_if_editing(true, window, cx);
                     cx.stop_propagation();
                 } else if !matches!(self.overlay, ActiveOverlay::None) {
                     self.overlay = ActiveOverlay::None;
@@ -860,7 +1011,20 @@ impl MainView {
                     cx.stop_propagation();
                 }
             }
-            _ => {}
+            _ => {
+                if !self.focus_handle.is_focused(window)
+                    || self.menu.is_some()
+                    || !matches!(self.overlay, ActiveOverlay::None)
+                    || self.folder_input_mode.is_some()
+                    || self.search_mode == SearchMode::Editing
+                {
+                    return;
+                }
+                if let Some(text) = printable_search_text(&event.keystroke) {
+                    self.start_type_to_search(text, window, cx);
+                    cx.stop_propagation();
+                }
+            }
         }
     }
 
@@ -907,12 +1071,20 @@ impl Render for MainView {
             },
         );
 
+        let create_folder_input = matches!(self.folder_input_mode, Some(FolderInputMode::Create))
+            .then_some(&self.folder_input);
+        let inline_rename = match &self.folder_input_mode {
+            Some(FolderInputMode::Rename(folder_id)) => Some((folder_id, &self.folder_input)),
+            _ => None,
+        };
         let control_bar = ControlBar {
             folders: &self.folders,
             selected_partition: &self.selected_partition,
             hovered: hovered_control,
-            search_input: self.search_open.then_some(&self.search_input),
-            folder_input: self.folder_input_mode.is_some().then_some(&self.folder_input),
+            search_mode: self.search_mode,
+            search_input: &self.search_input,
+            create_folder_input,
+            inline_rename,
             on_event: on_control_bar_event,
             theme: self.theme,
         };
@@ -927,6 +1099,12 @@ impl Render for MainView {
         let mut panel = div()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event, window, cx| {
+                    this.discard_active_inputs(true, window, cx);
+                }),
+            )
             .relative()
             .flex()
             .flex_col()
@@ -1026,5 +1204,81 @@ impl Render for MainView {
         }
 
         window_shell::frame_panel(panel, self.theme)
+    }
+}
+
+fn printable_search_text(keystroke: &Keystroke) -> Option<&str> {
+    if !keystroke.modifiers.is_subset_of(&Modifiers::shift()) {
+        return None;
+    }
+    let text = keystroke.key_char.as_deref()?;
+    if text.trim().is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    Some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keystroke_with_char(key: &str, key_char: Option<&str>, modifiers: Modifiers) -> Keystroke {
+        Keystroke {
+            modifiers,
+            key: key.to_string(),
+            key_char: key_char.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn printable_search_text_accepts_letters_digits_and_symbols_with_optional_shift() {
+        assert_eq!(
+            printable_search_text(&keystroke_with_char("a", Some("a"), Modifiers::none())),
+            Some("a")
+        );
+        assert_eq!(
+            printable_search_text(&keystroke_with_char("a", Some("A"), Modifiers::shift())),
+            Some("A")
+        );
+        assert_eq!(
+            printable_search_text(&keystroke_with_char("1", Some("1"), Modifiers::none())),
+            Some("1")
+        );
+        assert_eq!(
+            printable_search_text(&keystroke_with_char("1", Some("!"), Modifiers::shift())),
+            Some("!")
+        );
+        assert_eq!(
+            printable_search_text(&keystroke_with_char("/", Some("/"), Modifiers::none())),
+            Some("/")
+        );
+    }
+
+    #[test]
+    fn printable_search_text_rejects_shortcuts_whitespace_and_control_keys() {
+        assert_eq!(
+            printable_search_text(&keystroke_with_char("c", Some("c"), Modifiers::control())),
+            None
+        );
+        assert_eq!(
+            printable_search_text(&keystroke_with_char("v", Some("v"), Modifiers::command())),
+            None
+        );
+        assert_eq!(
+            printable_search_text(&keystroke_with_char("a", Some("a"), Modifiers::alt())),
+            None
+        );
+        assert_eq!(
+            printable_search_text(&keystroke_with_char("space", Some(" "), Modifiers::none())),
+            None
+        );
+        assert_eq!(
+            printable_search_text(&keystroke_with_char("tab", Some("\t"), Modifiers::none())),
+            None
+        );
+        assert_eq!(
+            printable_search_text(&keystroke_with_char("backspace", None, Modifiers::none())),
+            None
+        );
     }
 }

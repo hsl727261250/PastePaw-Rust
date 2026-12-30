@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnimationExt, AnyElement, App, BoxShadow, Entity, FontWeight, Hsla, MouseButton, Pixels,
-    Point, SpringAnimation, SpringConfig, Window, div, prelude::*, px, rgba, svg, white,
+    Point, SpringAnimation, SpringConfig, Window, div, prelude::*, px, rgb, rgba, svg, white,
 };
 
 use crate::core::{FolderId, PartitionTarget};
@@ -12,12 +12,23 @@ use crate::ui::shared::layout;
 use crate::ui::shared::theme::{self, ThemeTokens};
 
 const HOVER_SPRING: SpringConfig = SpringConfig::new(420.0, 32.0, 1.0);
+const SEARCH_INPUT_WIDTH: f32 = 192.0;
+const FOLDER_INPUT_WIDTH: f32 = 162.0;
+
+/// Lifecycle state of the inline search box and its toggle button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchMode {
+    Closed,
+    Editing,
+    Confirmed,
+}
 
 /// Display model for a partition pill (`Default` or a custom `Folder`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderPill {
     pub target: PartitionTarget,
     pub name: String,
+    pub color: Option<u32>,
     pub count: Option<usize>,
 }
 
@@ -35,13 +46,10 @@ pub enum ControlHoverTarget {
 pub enum ControlBarEvent {
     Hover(ControlHoverTarget, bool),
     SearchClick,
-    SearchConfirm,
-    SearchClose,
     FolderClick(PartitionTarget),
     FolderContextMenu(FolderId, Point<Pixels>),
     AddFolderClick,
     FolderInputConfirm,
-    FolderInputClose,
 }
 
 pub type ControlBarEventCallback = Arc<dyn Fn(ControlBarEvent, &mut Window, &mut App) + 'static>;
@@ -51,13 +59,16 @@ pub struct ControlBar<'a> {
     pub folders: &'a [FolderPill],
     pub selected_partition: &'a PartitionTarget,
     pub hovered: Option<&'a ControlHoverTarget>,
-    pub search_input: Option<&'a Entity<TextInput>>,
-    pub folder_input: Option<&'a Entity<TextInput>>,
+    pub search_mode: SearchMode,
+    pub search_input: &'a Entity<TextInput>,
+    pub create_folder_input: Option<&'a Entity<TextInput>>,
+    pub inline_rename: Option<(&'a FolderId, &'a Entity<TextInput>)>,
     pub on_event: ControlBarEventCallback,
     pub theme: ThemeTokens,
 }
 
 impl<'a> ControlBar<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn render_icon_button(
         &self,
         id: &'static str,
@@ -65,6 +76,7 @@ impl<'a> ControlBar<'a> {
         icon_bytes: &'static [u8],
         icon_color: Hsla,
         size_px: f32,
+        stop_mouse_down: bool,
         click_event: Option<ControlBarEvent>,
     ) -> AnyElement {
         let is_hovered = self.hovered == Some(&target);
@@ -84,6 +96,12 @@ impl<'a> ControlBar<'a> {
                     cx,
                 );
             });
+
+        if stop_mouse_down {
+            btn = btn.on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation();
+            });
+        }
 
         if let Some(event) = click_event {
             let on_click = self.on_event.clone();
@@ -133,79 +151,22 @@ impl<'a> ControlBar<'a> {
         .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_inline_input_box(
         &self,
         id: &'static str,
-        confirm_id: &'static str,
-        close_id: &'static str,
         width_px: f32,
-        confirm_color: Hsla,
         input: &Entity<TextInput>,
-        confirm_event: ControlBarEvent,
-        close_event: ControlBarEvent,
     ) -> AnyElement {
-        let hover_bg: Hsla = self.theme.border.into();
-        let on_confirm = self.on_event.clone();
-        let on_close = self.on_event.clone();
         div()
             .id(id)
             .flex()
             .flex_shrink_0()
             .items_center()
-            .gap(px(4.0))
             .w(px(width_px))
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
             })
             .child(div().flex_1().min_w_0().child(input.clone()))
-            .child(
-                div()
-                    .id(confirm_id)
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(confirm_color.opacity(0.14)))
-                    .active(move |style| style.bg(confirm_color.opacity(0.24)))
-                    .on_click(move |_event, window, cx| {
-                        cx.stop_propagation();
-                        on_confirm(confirm_event.clone(), window, cx);
-                    })
-                    .child(
-                        svg()
-                            .data(icons::CHECK)
-                            .size(px(14.0))
-                            .text_color(confirm_color),
-                    ),
-            )
-            .child(
-                div()
-                    .id(close_id)
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover_bg))
-                    .on_click(move |_event, window, cx| {
-                        cx.stop_propagation();
-                        on_close(close_event.clone(), window, cx);
-                    })
-                    .child(
-                        svg()
-                            .data(icons::CLOSE)
-                            .size(px(14.0))
-                            .text_color(self.theme.text_muted),
-                    ),
-            )
             .into_any_element()
     }
 
@@ -227,18 +188,24 @@ impl<'a> ControlBar<'a> {
 
         for (index, pill) in self.folders.iter().enumerate() {
             let is_active = self.selected_partition == &pill.target;
+            let inline_rename_input = match (&pill.target, self.inline_rename) {
+                (PartitionTarget::Folder(id), Some((editing_id, input))) if id == editing_id => {
+                    Some(input)
+                }
+                _ => None,
+            };
+            let is_editing = inline_rename_input.is_some();
             let target = ControlHoverTarget::Folder(pill.target.clone());
-            let is_hovered = self.hovered == Some(&target);
+            let is_hovered = !is_editing && self.hovered == Some(&target);
             let target_val = if is_hovered { 1.0_f32 } else { 0.0_f32 };
             let on_hover = self.on_event.clone();
             let on_click = self.on_event.clone();
             let click_target = pill.target.clone();
             let is_default = matches!(pill.target, PartitionTarget::Default);
 
-            let base_bg: Hsla = if is_default {
-                self.theme.pill_all_active.into()
-            } else {
-                theme::folder_pill_color(&pill.name).into()
+            let base_bg: Hsla = match pill.color {
+                Some(hex) => rgb(hex).into(),
+                None => self.theme.pill_all_active.into(),
             };
             let is_light_pill = !is_default && theme::is_light_background(base_bg);
             let pill_text_color = if is_light_pill {
@@ -268,6 +235,12 @@ impl<'a> ControlBar<'a> {
             };
             let base_border: Hsla = if is_active {
                 white()
+            } else if is_editing {
+                if is_light_pill {
+                    self.theme.header_ink.opacity(0.45).into()
+                } else {
+                    white().opacity(0.85)
+                }
             } else if is_default {
                 self.theme.pill_all_ring.into()
             } else {
@@ -287,29 +260,83 @@ impl<'a> ControlBar<'a> {
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .px(px(20.0))
+                .pl(px(20.0))
+                .pr(px(if is_editing { 10.0 } else { 20.0 }))
                 .py(px(5.0))
                 .rounded_full()
                 .border(px(if is_active { 2.0 } else { 1.0 }))
                 .whitespace_nowrap()
                 .text_size(px(13.0))
+                .line_height(px(18.0))
                 .text_color(pill_text_color)
                 .font_weight(if is_active {
                     FontWeight::SEMIBOLD
                 } else {
                     FontWeight::MEDIUM
-                })
-                .active(|style| style.top(px(0.5)).opacity(0.92))
-                .child(pill.name.clone());
+                });
 
-            if let Some(count) = pill.count {
-                button = button.child(
-                    div()
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(count_color)
-                        .child(count.to_string()),
-                );
+            if let Some(rename_input) = inline_rename_input {
+                let focus_input = rename_input.clone();
+                let on_confirm = self.on_event.clone();
+                let confirm_hover_bg = if is_light_pill {
+                    rgba(0x0000001a)
+                } else {
+                    rgba(0xffffff2e)
+                };
+                let confirm_active_bg = if is_light_pill {
+                    rgba(0x00000029)
+                } else {
+                    rgba(0xffffff42)
+                };
+                button = button
+                    .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                        cx.stop_propagation();
+                        focus_input.update(cx, |input, cx| {
+                            input.focus(window, cx);
+                        });
+                    })
+                    .child(rename_input.clone())
+                    .child(
+                        div()
+                            .id("btn-inline-rename-confirm")
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_center()
+                            .w(px(18.0))
+                            .h(px(18.0))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(confirm_hover_bg))
+                            .active(move |style| style.bg(confirm_active_bg))
+                            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                                cx.stop_propagation();
+                            })
+                            .on_click(move |_event, window, cx| {
+                                cx.stop_propagation();
+                                on_confirm(ControlBarEvent::FolderInputConfirm, window, cx);
+                            })
+                            .child(
+                                svg()
+                                    .data(icons::CHECK)
+                                    .size(px(14.0))
+                                    .text_color(pill_text_color),
+                            ),
+                    );
+            } else {
+                button = button
+                    .active(|style| style.top(px(0.5)).opacity(0.92))
+                    .child(pill.name.clone());
+
+                if let Some(count) = pill.count {
+                    button = button.child(
+                        div()
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(count_color)
+                            .child(count.to_string()),
+                    );
+                }
             }
 
             let animated_button = button.with_spring(
@@ -340,14 +367,16 @@ impl<'a> ControlBar<'a> {
                 .flex_shrink_0()
                 .px(px(9.0))
                 .py(px(4.0))
-                .cursor_pointer()
                 .on_hover(move |hovered, window, cx| {
                     on_hover(ControlBarEvent::Hover(target.clone(), *hovered), window, cx);
-                })
-                .on_click(move |_event, window, cx| {
+                });
+
+            if !is_editing {
+                slot = slot.cursor_pointer().on_click(move |_event, window, cx| {
                     cx.stop_propagation();
                     on_click(ControlBarEvent::FolderClick(click_target.clone()), window, cx);
                 });
+            }
 
             if is_active {
                 let indicator_color = Hsla {
@@ -382,20 +411,34 @@ impl<'a> ControlBar<'a> {
             pills = pills.child(slot.child(animated_button));
         }
 
+        let search_icon = match self.search_mode {
+            SearchMode::Closed => icons::SEARCH,
+            SearchMode::Editing => icons::CHECK,
+            SearchMode::Confirmed => icons::CLOSE,
+        };
+        let is_search_editing = self.search_mode == SearchMode::Editing;
+        let is_creating_folder = self.create_folder_input.is_some();
+
         let search_btn = self.render_icon_button(
             "btn-search",
             ControlHoverTarget::Search,
-            icons::SEARCH,
+            search_icon,
             self.theme.search_icon.into(),
             34.0,
+            is_search_editing,
             Some(ControlBarEvent::SearchClick),
         );
         let add_btn = self.render_icon_button(
             "btn-add-folder",
             ControlHoverTarget::AddFolder,
-            icons::PLUS,
+            if is_creating_folder {
+                icons::CHECK
+            } else {
+                icons::PLUS
+            },
             self.theme.action_add.into(),
             32.0,
+            is_creating_folder,
             Some(ControlBarEvent::AddFolderClick),
         );
         let more_btn = self.render_icon_button(
@@ -404,6 +447,7 @@ impl<'a> ControlBar<'a> {
             icons::MORE_HORIZONTAL,
             self.theme.action_more.into(),
             32.0,
+            false,
             None,
         );
 
@@ -415,31 +459,21 @@ impl<'a> ControlBar<'a> {
             .px(px(layout::SIDE_PADDING))
             .child(search_btn);
 
-        if let Some(search_input) = self.search_input {
+        if self.search_mode != SearchMode::Closed {
             bar = bar.child(self.render_inline_input_box(
                 "search-input-box",
-                "btn-search-confirm",
-                "btn-search-close",
-                248.0,
-                self.theme.search_icon.into(),
-                search_input,
-                ControlBarEvent::SearchConfirm,
-                ControlBarEvent::SearchClose,
+                SEARCH_INPUT_WIDTH,
+                self.search_input,
             ));
         }
 
         bar = bar.child(pills);
 
-        if let Some(folder_input) = self.folder_input {
+        if let Some(folder_input) = self.create_folder_input {
             bar = bar.child(self.render_inline_input_box(
                 "folder-input-box",
-                "btn-folder-input-confirm",
-                "btn-folder-input-close",
-                218.0,
-                self.theme.action_add.into(),
+                FOLDER_INPUT_WIDTH,
                 folder_input,
-                ControlBarEvent::FolderInputConfirm,
-                ControlBarEvent::FolderInputClose,
             ));
         }
 

@@ -168,15 +168,15 @@ fn fnv1a_hash(name: &str) -> u64 {
     hash
 }
 
-/// Pick a deterministic color from the global chromatic web-safe palette using FNV-1a hashing.
-pub fn web_safe_color_for_name(name: &str) -> Rgba {
+/// Pick a deterministic RGB hex color from the global chromatic web-safe palette using FNV-1a hashing.
+pub fn web_safe_color_hex_for_name(name: &str) -> u32 {
     let index = (fnv1a_hash(name) as usize) % CHROMA_WEB_SAFE_COLORS.len();
-    rgb(CHROMA_WEB_SAFE_COLORS[index])
+    CHROMA_WEB_SAFE_COLORS[index]
 }
 
-/// Pill background color for a custom folder (drawn from the global web-safe palette).
-pub fn folder_pill_color(name: &str) -> Rgba {
-    web_safe_color_for_name(name)
+/// Pick a deterministic color from the global chromatic web-safe palette using FNV-1a hashing.
+pub fn web_safe_color_for_name(name: &str) -> Rgba {
+    rgb(web_safe_color_hex_for_name(name))
 }
 
 /// Header background color for a clip card (drawn from the global web-safe palette).
@@ -223,8 +223,8 @@ mod tests {
         assert_ne!(app_header_color("winc"), app_header_color("google-chrome"));
         assert_eq!(app_header_color("Chrome"), app_header_color("chrome"));
         assert_eq!(app_header_color("  WINC "), app_header_color("winc"));
-        let folder_hsla: Hsla = folder_pill_color("work").into();
-        assert_eq!(folder_hsla, app_header_color("work"));
+        let hex = web_safe_color_hex_for_name("work");
+        assert_eq!(Hsla::from(rgb(hex)), app_header_color("work"));
     }
 
     #[test]

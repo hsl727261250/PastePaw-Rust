@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla, KeyDownEvent, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    div, fill, point, prelude::*, px, relative, size,
+    EntityInputHandler, FocusHandle, Focusable, FontWeight, GlobalElementId, Hsla, KeyDownEvent,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels,
+    Point, ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
+    Window, div, fill, point, prelude::*, px, relative, size,
 };
 
 use crate::core::clipboard::{self, ReadOutcome, WriteOutcome};
@@ -34,6 +34,9 @@ pub struct TextInput {
     is_selecting: bool,
     masked: bool,
     borderless: bool,
+    text_color: Option<Hsla>,
+    font_weight: Option<FontWeight>,
+    auto_width: Option<(Pixels, Pixels)>,
     theme: ThemeTokens,
     on_change: Option<InputTextCallback>,
     on_submit: Option<InputTextCallback>,
@@ -59,6 +62,9 @@ impl TextInput {
             is_selecting: false,
             masked: false,
             borderless: false,
+            text_color: None,
+            font_weight: None,
+            auto_width: None,
             theme,
             on_change: None,
             on_submit: None,
@@ -86,6 +92,19 @@ impl TextInput {
 
     pub fn set_borderless(&mut self, borderless: bool) {
         self.borderless = borderless;
+    }
+
+    pub fn set_text_color(&mut self, color: Option<Hsla>) {
+        self.text_color = color;
+    }
+
+    pub fn set_font_weight(&mut self, weight: Option<FontWeight>) {
+        self.font_weight = weight;
+    }
+
+    /// Size the input width to its current text (or placeholder), clamped to `(min, max)`.
+    pub fn set_auto_width(&mut self, bounds: Option<(Pixels, Pixels)>) {
+        self.auto_width = bounds;
     }
 
     pub fn is_masked(&self) -> bool {
@@ -674,7 +693,31 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
-        style.size.width = relative(1.0).into();
+        if let Some((min_w, max_w)) = self.input.read(cx).auto_width {
+            let input = self.input.read(cx);
+            let display_text = if input.content.is_empty() {
+                input.placeholder.clone()
+            } else {
+                input.display_string()
+            };
+            let text_style = window.text_style();
+            let font_size = text_style.font_size.to_pixels(window.rem_size());
+            let run = TextRun {
+                len: display_text.len(),
+                font: text_style.font(),
+                color: text_style.color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let width = window
+                .text_system()
+                .shape_line(display_text, font_size, &[run], None)
+                .width;
+            style.size.width = (width + px(2.0)).clamp(min_w, max_w).into();
+        } else {
+            style.size.width = relative(1.0).into();
+        }
         style.size.height = window.line_height().into();
         (window.request_layout(style, [], cx), ())
     }
@@ -701,8 +744,14 @@ impl Element for TextElement {
         let theme = input.theme;
         let style = window.text_style();
 
+        let custom_color = input.text_color;
         let (display_text, text_color): (SharedString, Hsla) = if !has_content {
-            (input.placeholder.clone(), theme.text_muted.into())
+            (
+                input.placeholder.clone(),
+                custom_color
+                    .map(|c| c.opacity(0.62))
+                    .unwrap_or_else(|| theme.text_muted.into()),
+            )
         } else {
             (display_content, style.color)
         };
@@ -764,7 +813,13 @@ impl Element for TextElement {
             scroll_x = (cursor_pos - visible_width + px(2.0)).clamp(px(0.0), max_scroll);
         }
 
-        let accent: Hsla = theme.search_icon.into();
+        let (accent, selection_bg): (Hsla, Hsla) = match custom_color {
+            Some(c) => (c, c.opacity(0.28)),
+            None => {
+                let accent: Hsla = theme.search_icon.into();
+                (accent, accent.opacity(0.22))
+            }
+        };
         let (selection, cursor_quad) = if disp_sel_start == disp_sel_end {
             (
                 None,
@@ -789,7 +844,7 @@ impl Element for TextElement {
                             bounds.bottom() - px(1.0),
                         ),
                     ),
-                    accent.opacity(0.22),
+                    selection_bg,
                 )),
                 None,
             )
@@ -856,13 +911,15 @@ impl Focusable for TextInput {
 
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let base = div()
+        let text_color = self
+            .text_color
+            .unwrap_or_else(|| self.theme.text_primary.into());
+        let mut base = div()
             .flex()
             .items_center()
-            .w_full()
             .text_size(px(13.0))
             .line_height(px(18.0))
-            .text_color(self.theme.text_primary)
+            .text_color(text_color)
             .overflow_hidden()
             .cursor(CursorStyle::IBeam)
             .track_focus(&self.focus_handle)
@@ -872,6 +929,13 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .child(TextElement { input: cx.entity() });
+
+        if self.auto_width.is_none() {
+            base = base.w_full();
+        }
+        if let Some(weight) = self.font_weight {
+            base = base.font_weight(weight);
+        }
 
         if self.borderless {
             base.h_full()

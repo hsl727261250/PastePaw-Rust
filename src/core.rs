@@ -292,18 +292,19 @@ impl HistoryStore {
     }
 
     /// Creates a new user `Folder` in memory (persisted on next `save()`).
-    pub fn create_folder(&mut self, name: String, created_at: TimestampMs) -> FolderId {
+    pub fn create_folder(&mut self, name: String, color: u32, created_at: TimestampMs) -> FolderId {
         let next_order = self
             .folders
             .iter()
             .map(|f| f.meta.sort_order)
             .max()
             .map_or(0, |m| m + 1);
-        let folder = Folder::new(name, created_at, next_order);
+        let folder = Folder::new(name, color, created_at, next_order);
         let id = folder.meta.id.clone();
         tracing::info!(
             folder_id = %id.0,
             folder_name = %folder.meta.name,
+            color = format_args!("#{color:06x}"),
             "created folder"
         );
         self.folders.push(folder);
@@ -581,7 +582,7 @@ mod tests {
         {
             let mut store = HistoryStore::open(tmp.paths()).unwrap();
             let clip_id = store.add_text("api-key-123".into(), "Code".into(), TimestampMs(10));
-            folder_id = store.create_folder("AI Keys".into(), TimestampMs(20));
+            folder_id = store.create_folder("AI Keys".into(), 0x3399cc, TimestampMs(20));
             store
                 .move_clip(
                     &PartitionTarget::Default,
@@ -607,9 +608,12 @@ mod tests {
         assert_eq!(reopened.folders().len(), 1);
         assert!(!reopened.folders()[0].is_loaded());
 
-        // Rename does not require loading or renaming the JSONL file.
+        assert_eq!(reopened.folders()[0].meta.color, 0x3399cc);
+
+        // Rename does not require loading, renaming the JSONL file, or changing the saved color.
         assert!(reopened.rename_folder(&folder_id, "Secrets".into()));
         assert!(!reopened.folders()[0].is_loaded());
+        assert_eq!(reopened.folders()[0].meta.color, 0x3399cc);
 
         // Access triggers lazy load.
         let clips = reopened
@@ -635,7 +639,7 @@ mod tests {
     fn move_into_folder_dedups_by_content_hash() {
         let tmp = TempHistoryDir::new();
         let mut store = HistoryStore::open(tmp.paths()).unwrap();
-        let folder_id = store.create_folder("Notes".into(), TimestampMs(1));
+        let folder_id = store.create_folder("Notes".into(), 0x66cc99, TimestampMs(1));
         let folder = PartitionTarget::Folder(folder_id);
 
         let first = store.add_text("same note".into(), "Obsidian".into(), TimestampMs(10));
@@ -668,7 +672,7 @@ mod tests {
             assert!(tmp.paths().image_file(&hash).exists());
             assert!(!tmp.paths().default_jsonl().exists());
 
-            folder_id = store.create_folder("Images".into(), TimestampMs(15));
+            folder_id = store.create_folder("Images".into(), 0xcc6699, TimestampMs(15));
             store
                 .move_clip(
                     &PartitionTarget::Default,

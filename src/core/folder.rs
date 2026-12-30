@@ -26,6 +26,7 @@ impl Default for FolderId {
 pub struct FolderMeta {
     pub id: FolderId,
     pub name: String,
+    pub color: u32,
     pub created_at: TimestampMs,
     pub sort_order: i64,
 }
@@ -38,12 +39,13 @@ pub struct Folder {
 }
 
 impl Folder {
-    /// Creates a brand-new empty folder in memory (already loaded).
-    pub fn new(name: String, created_at: TimestampMs, sort_order: i64) -> Self {
+    /// Creates a brand-new empty folder in memory (already loaded) with a fixed RGB color.
+    pub fn new(name: String, color: u32, created_at: TimestampMs, sort_order: i64) -> Self {
         Self {
             meta: FolderMeta {
                 id: FolderId::new(),
                 name,
+                color,
                 created_at,
                 sort_order,
             },
