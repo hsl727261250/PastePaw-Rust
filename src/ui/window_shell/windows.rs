@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, DisplayId, Div, Image, Pixels, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowKind, WindowOptions, div, point, prelude::*, px, size,
+    App, Bounds, DisplayId, Div, Image, Pixels, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, prelude::*,
+    px, size,
 };
 
 use super::{APP_ID, NOTICE_APP_ID, SETTINGS_APP_ID, SETTINGS_TITLE};
@@ -107,8 +108,13 @@ pub(super) fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
         .child(panel)
 }
 
-/// Windows 11 26H2+ already renders a native titlebar with the executable's icon and close button.
-pub(super) fn frame_settings(content: Div, _app_icon: Arc<Image>, _theme: ThemeTokens) -> Div {
+/// Windows 11 26H2+ already renders a native titlebar with the executable's icon and window controls.
+pub(super) fn frame_settings(
+    content: Div,
+    _app_icon: Arc<Image>,
+    _theme: ThemeTokens,
+    _window: &Window,
+) -> Div {
     content
 }
 

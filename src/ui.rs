@@ -4,6 +4,7 @@ pub mod ai;
 pub mod history;
 pub mod hotkey;
 pub mod paste;
+pub mod platform_info;
 pub mod settings;
 pub mod shared;
 pub mod single_instance;

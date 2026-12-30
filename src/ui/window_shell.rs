@@ -21,7 +21,7 @@ mod windows_shell;
 
 use std::sync::Arc;
 
-use gpui::{App, Div, Image, WindowOptions};
+use gpui::{App, Div, Image, Window, WindowOptions};
 
 use crate::ui::shared::theme::ThemeTokens;
 
@@ -135,15 +135,20 @@ pub fn frame_panel(panel: Div, theme: ThemeTokens) -> Div {
 }
 
 /// Wrap the platform-agnostic Settings view with target-specific window chrome.
-pub fn frame_settings(content: Div, app_icon: Arc<Image>, theme: ThemeTokens) -> Div {
+pub fn frame_settings(
+    content: Div,
+    app_icon: Arc<Image>,
+    theme: ThemeTokens,
+    window: &Window,
+) -> Div {
     #[cfg(target_os = "linux")]
     {
-        linux::frame_settings(content, app_icon, theme)
+        linux::frame_settings(content, app_icon, theme, window)
     }
 
     #[cfg(target_os = "windows")]
     {
-        windows::frame_settings(content, app_icon, theme)
+        windows::frame_settings(content, app_icon, theme, window)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]

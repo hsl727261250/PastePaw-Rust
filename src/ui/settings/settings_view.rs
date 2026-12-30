@@ -1,16 +1,21 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, Entity, Focusable, FontWeight, Hsla, Image, ImageFormat, SharedString,
-    Window, div, prelude::*, px, rgb, svg,
+    AnyElement, ClipboardItem, Context, Entity, Focusable, FontWeight, Hsla, Image, ImageFormat,
+    SharedString, Window, div, prelude::*, px, rgb, svg,
 };
 
+use crate::core::clipboard::{self, WriteOutcome};
 use crate::ui::history::text_input::TextInput;
 use crate::ui::hotkey;
+use crate::ui::platform_info::{self, PlatformInfo};
 use crate::ui::settings::prompt_textarea::PromptTextarea;
 use crate::ui::shared::icons;
 use crate::ui::shared::theme::ThemeTokens;
 use crate::ui::window_shell;
+
+const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ThemeChoice {
@@ -77,6 +82,9 @@ pub struct SettingsView {
     prompt_input: Entity<PromptTextarea>,
     hotkey_feedback: Option<&'static str>,
     footer_feedback: Option<&'static str>,
+    platform_info: &'static PlatformInfo,
+    platform_copied: bool,
+    platform_copy_generation: u64,
 }
 
 impl SettingsView {
@@ -118,6 +126,9 @@ impl SettingsView {
             prompt_input,
             hotkey_feedback: None,
             footer_feedback: None,
+            platform_info: platform_info::current(),
+            platform_copied: false,
+            platform_copy_generation: 0,
         }
     }
 
@@ -499,6 +510,175 @@ impl SettingsView {
             )
     }
 
+    fn copy_platform_info(&mut self, cx: &mut Context<Self>) {
+        let text = self
+            .platform_info
+            .diagnostics_text(platform_info::APP_VERSION);
+        let copied = match clipboard::write_text(&text) {
+            WriteOutcome::Handled(ok) => ok,
+            WriteOutcome::UseGpui => {
+                clipboard::mark_self_write_text(&text);
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                true
+            }
+        };
+        if !copied {
+            return;
+        }
+
+        self.platform_copy_generation = self.platform_copy_generation.wrapping_add(1);
+        let generation = self.platform_copy_generation;
+        self.platform_copied = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(COPY_FEEDBACK_DURATION)
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.platform_copy_generation == generation {
+                    view.platform_copied = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn render_about_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let hover_bg = self.theme.surface;
+        let active_bg: Hsla = self.theme.border.into();
+
+        let version_value = div()
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(self.theme.text_muted)
+            .child(format!("v{}", platform_info::APP_VERSION))
+            .into_any_element();
+
+        let (os_line, detail_line) = self.platform_info.summary_lines();
+        let mut platform_details = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(self.theme.text_primary)
+                    .child("平台"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(self.theme.text_muted)
+                    .child(os_line),
+            );
+        if let Some(detail) = detail_line {
+            platform_details = platform_details.child(
+                div()
+                    .text_xs()
+                    .text_color(self.theme.text_muted)
+                    .child(detail),
+            );
+        }
+
+        let copy_icon = if self.platform_copied {
+            icons::CHECK
+        } else {
+            icons::COPY
+        };
+        let copy_label = if self.platform_copied { "已复制" } else { "复制" };
+        let copy_fg = if self.platform_copied {
+            self.theme.accent
+        } else {
+            self.theme.text_primary
+        };
+        let copy_icon_color = if self.platform_copied {
+            self.theme.accent
+        } else {
+            self.theme.text_muted
+        };
+
+        let copy_btn = div()
+            .id("settings-copy-platform-btn")
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .h(px(28.0))
+            .px(px(10.0))
+            .rounded_md()
+            .bg(self.theme.card_bg)
+            .border_1()
+            .border_color(self.theme.border)
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(copy_fg)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .active(move |style| style.bg(active_bg))
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.copy_platform_info(cx);
+            }))
+            .child(svg().data(copy_icon).size(px(13.0)).text_color(copy_icon_color))
+            .child(copy_label);
+
+        let platform_row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(16.0))
+            .w_full()
+            .px(px(16.0))
+            .py(px(14.0))
+            .child(platform_details)
+            .child(div().flex_shrink_0().child(copy_btn));
+
+        let feedback_btn = div()
+            .id("settings-feedback-github-btn")
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .h(px(28.0))
+            .px(px(10.0))
+            .rounded_md()
+            .bg(self.theme.card_bg)
+            .border_1()
+            .border_color(self.theme.border)
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(self.theme.text_primary)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .active(move |style| style.bg(active_bg))
+            .on_click(|_, _, cx| {
+                cx.open_url(platform_info::REPOSITORY_URL);
+            })
+            .child("GitHub")
+            .child(
+                svg()
+                    .data(icons::OPEN_IN_NEW)
+                    .size(px(13.0))
+                    .text_color(self.theme.text_muted),
+            )
+            .into_any_element();
+
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(self.render_setting_row("版本", "当前应用版本", version_value))
+            .child(self.render_divider())
+            .child(platform_row)
+            .child(self.render_divider())
+            .child(self.render_setting_row(
+                "反馈",
+                platform_info::repository_display_url(),
+                feedback_btn,
+            ))
+    }
+
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let close_hover = self.theme.surface;
         let close_active: Hsla = self.theme.border.into();
@@ -645,7 +825,8 @@ impl Render for SettingsView {
                     .gap(px(16.0))
                     .p(px(20.0))
                     .child(self.render_section_card("常规", general_body))
-                    .child(self.render_section_card("AI", ai_body)),
+                    .child(self.render_section_card("AI", ai_body))
+                    .child(self.render_section_card("关于", self.render_about_section(cx))),
             );
 
         let content = div()
@@ -658,6 +839,6 @@ impl Render for SettingsView {
             .child(scroll_area)
             .child(self.render_footer(cx));
 
-        window_shell::frame_settings(content, self.app_icon.clone(), self.theme)
+        window_shell::frame_settings(content, self.app_icon.clone(), self.theme, window)
     }
 }

@@ -118,6 +118,15 @@ pub const CHECK: &[u8] =
 pub const CLOSE: &[u8] =
     include_bytes!("../../../dependencies/assets/material-symbols-rounded/close.svg");
 
+pub const WINDOW_MINIMIZE: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/chrome_minimize.svg");
+
+pub const WINDOW_MAXIMIZE: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/chrome_maximize.svg");
+
+pub const WINDOW_RESTORE: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/chrome_restore.svg");
+
 pub const CHEVRON_RIGHT: &[u8] =
     include_bytes!("../../../dependencies/assets/material-symbols-rounded/chevron_right.svg");
 
@@ -135,6 +144,9 @@ pub const VISIBILITY_OFF: &[u8] =
 
 pub const BUILD: &[u8] =
     include_bytes!("../../../dependencies/assets/material-symbols-rounded/build.svg");
+
+pub const OPEN_IN_NEW: &[u8] =
+    include_bytes!("../../../dependencies/assets/material-symbols-rounded/open_in_new.svg");
 
 pub fn app_icon_svg(icon: AppIcon) -> &'static [u8] {
     match icon {
