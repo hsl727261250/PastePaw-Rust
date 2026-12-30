@@ -32,7 +32,7 @@ fn selection_after_removal(entries: &[ClipEntry], removed_index: usize) -> Optio
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmptyState {
     Default,
-    Folder,
+    Group,
     Search,
     LoadError,
 }
@@ -45,9 +45,9 @@ impl EmptyState {
                 s.history_empty_default_heading.clone(),
                 s.history_empty_default_subtitle.clone(),
             ),
-            Self::Folder => (
-                s.history_empty_folder_heading.clone(),
-                s.history_empty_folder_subtitle.clone(),
+            Self::Group => (
+                s.history_empty_group_heading.clone(),
+                s.history_empty_group_subtitle.clone(),
             ),
             Self::Search => (
                 s.history_empty_search_heading.clone(),

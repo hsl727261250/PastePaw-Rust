@@ -129,12 +129,14 @@ pub struct LocalizedStrings {
     // history.*
     pub history_default_pill: SharedString,
     pub history_search_placeholder: SharedString,
-    pub history_folder_new_placeholder: SharedString,
-    pub history_folder_rename_placeholder: SharedString,
+    pub history_group_new_placeholder: SharedString,
+    pub history_group_rename_placeholder: SharedString,
+    pub history_group_duplicate_name: SharedString,
+    history_group_limit_reached_tpl: &'static str,
     pub history_empty_default_heading: SharedString,
     pub history_empty_default_subtitle: SharedString,
-    pub history_empty_folder_heading: SharedString,
-    pub history_empty_folder_subtitle: SharedString,
+    pub history_empty_group_heading: SharedString,
+    pub history_empty_group_subtitle: SharedString,
     pub history_empty_search_heading: SharedString,
     pub history_empty_search_subtitle: SharedString,
     pub history_empty_load_error_heading: SharedString,
@@ -253,15 +255,17 @@ impl LocalizedStrings {
 
             history_default_pill: load_shared(code, "history.default_pill"),
             history_search_placeholder: load_shared(code, "history.search_placeholder"),
-            history_folder_new_placeholder: load_shared(code, "history.folder.new_placeholder"),
-            history_folder_rename_placeholder: load_shared(
+            history_group_new_placeholder: load_shared(code, "history.group.new_placeholder"),
+            history_group_rename_placeholder: load_shared(
                 code,
-                "history.folder.rename_placeholder",
+                "history.group.rename_placeholder",
             ),
+            history_group_duplicate_name: load_shared(code, "history.group.duplicate_name"),
+            history_group_limit_reached_tpl: load_str(code, "history.group.limit_reached"),
             history_empty_default_heading: load_shared(code, "history.empty.default_heading"),
             history_empty_default_subtitle: load_shared(code, "history.empty.default_subtitle"),
-            history_empty_folder_heading: load_shared(code, "history.empty.folder_heading"),
-            history_empty_folder_subtitle: load_shared(code, "history.empty.folder_subtitle"),
+            history_empty_group_heading: load_shared(code, "history.empty.group_heading"),
+            history_empty_group_subtitle: load_shared(code, "history.empty.group_subtitle"),
             history_empty_search_heading: load_shared(code, "history.empty.search_heading"),
             history_empty_search_subtitle: load_shared(code, "history.empty.search_subtitle"),
             history_empty_load_error_heading: load_shared(
@@ -314,6 +318,11 @@ impl LocalizedStrings {
             &["base_url", "model", "key_status"],
             &[base_url.to_owned(), model.to_owned(), key_status.to_owned()],
         )
+    }
+
+    pub fn history_group_limit_reached(&self, max: usize) -> String {
+        self.history_group_limit_reached_tpl
+            .replace("%{max}", &max.to_string())
     }
 
     pub fn history_card_text_stats(&self, count: usize) -> String {

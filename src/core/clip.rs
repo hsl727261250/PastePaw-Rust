@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::core::search::SearchIndex;
 
-/// Default history cap for unpinned clips (pinned clips are never evicted).
+/// Per-partition cap for unpinned clips (pinned clips are never evicted).
 pub const DEFAULT_MAX_UNPINNED: usize = 1_000;
 
 /// Unique identifier for a `Clip`.
@@ -144,7 +144,7 @@ pub(crate) fn cmp_display_order(a: &Clip, b: &Clip) -> Ordering {
 }
 
 /// Single-partition in-memory clip collection with a paired lowercase `SearchIndex`.
-/// Reused by both `Default History` (capped + deduped) and each `Folder` (uncapped).
+/// Reused by both `Default History` and each `Group` (capped at `DEFAULT_MAX_UNPINNED`).
 #[derive(Debug)]
 pub struct ClipList {
     clips: Vec<Clip>,

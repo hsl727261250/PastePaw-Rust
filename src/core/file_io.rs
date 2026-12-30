@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::core::clip::ContentHash;
 use crate::core::file_sync;
-use crate::core::folder::FolderId;
+use crate::core::group::GroupId;
 
 /// Directory layout for persisted clipboard history.
 #[derive(Debug, Clone)]
@@ -33,16 +33,16 @@ impl HistoryPaths {
         self.root.join("default.jsonl")
     }
 
-    pub fn folders_json(&self) -> PathBuf {
-        self.root.join("folders.json")
+    pub fn groups_json(&self) -> PathBuf {
+        self.root.join("groups.json")
     }
 
-    pub fn folders_dir(&self) -> PathBuf {
-        self.root.join("folders")
+    pub fn groups_dir(&self) -> PathBuf {
+        self.root.join("groups")
     }
 
-    pub fn folder_jsonl(&self, id: &FolderId) -> PathBuf {
-        self.folders_dir().join(format!("{}.jsonl", id.0))
+    pub fn group_jsonl(&self, id: &GroupId) -> PathBuf {
+        self.groups_dir().join(format!("{}.jsonl", id.0))
     }
 
     pub fn images_dir(&self) -> PathBuf {

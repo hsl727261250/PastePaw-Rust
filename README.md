@@ -2,7 +2,7 @@
 
 A local clipboard history manager built with **Rust + GPUI**, targeting strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**.
 
-> **Current stage:** Local history storage (`src/core::HistoryStore`) is wired into the GPUI history panel (`src/ui/history/`) with partition switching (`Default` and lazily-loaded folders), single-partition inline search, clip deletion, folder create/rename/delete, click-to-paste, copy feedback, and manual tray **Save History**. System clipboard capture, pinning/editing, moving clips across folders, and AI requests are deferred.
+> **Current stage:** Local history storage (`src/core::HistoryStore`) is wired into the GPUI history panel (`src/ui/history/`) with partition switching (`Default` and lazily-loaded groups), single-partition inline search, clip deletion, group create/rename/delete, click-to-paste, copy feedback, and manual tray **Save History**. System clipboard capture, pinning/editing, moving clips across groups, and AI requests are deferred.
 
 ## System Tray Interactions
 

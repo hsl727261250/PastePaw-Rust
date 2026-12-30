@@ -209,9 +209,9 @@ fn main() -> ExitCode {
                                 Ok(report) => {
                                     tracing::info!(
                                         default_saved = report.default_saved,
-                                        folders_saved = report.folders_saved,
-                                        folders_deleted = report.folders_deleted,
-                                        folders_meta_saved = report.folders_meta_saved,
+                                        groups_saved = report.groups_saved,
+                                        groups_deleted = report.groups_deleted,
+                                        groups_meta_saved = report.groups_meta_saved,
                                         images_deleted = report.images_deleted,
                                         "saved history"
                                     );

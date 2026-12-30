@@ -5,7 +5,7 @@ use gpui::{
     Point, SpringAnimation, SpringConfig, Window, div, prelude::*, px, rgb, rgba, svg, white,
 };
 
-use crate::core::{FolderId, PartitionTarget};
+use crate::core::{GroupId, PartitionTarget};
 use crate::ui::history::text_input::TextInput;
 use crate::ui::shared::icons;
 use crate::ui::shared::layout;
@@ -16,7 +16,7 @@ const CONTROL_BTN_SIZE: f32 = 34.0;
 const PILL_CAP_SIZE: f32 = CONTROL_BTN_SIZE - 2.0;
 const CLEAR_BTN_SIZE: f32 = 24.0;
 const SEARCH_PILL_WIDTH: f32 = 248.0;
-const FOLDER_PILL_WIDTH: f32 = 218.0;
+const GROUP_PILL_WIDTH: f32 = 218.0;
 
 /// Lifecycle state of the inline search box and its toggle button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,9 +26,9 @@ pub enum SearchMode {
     Confirmed,
 }
 
-/// Display model for a partition pill (`Default` or a custom `Folder`).
+/// Display model for a partition pill (`Default` or a custom `Group`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FolderPill {
+pub struct GroupPill {
     pub target: PartitionTarget,
     pub name: String,
     pub color: Option<u32>,
@@ -39,8 +39,8 @@ pub struct FolderPill {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControlHoverTarget {
     Search,
-    Folder(PartitionTarget),
-    AddFolder,
+    Group(PartitionTarget),
+    AddGroup,
     More,
 }
 
@@ -50,25 +50,26 @@ pub enum ControlBarEvent {
     Hover(ControlHoverTarget, bool),
     SearchClick,
     SearchInputClear,
-    FolderClick(PartitionTarget),
-    FolderContextMenu(FolderId, Point<Pixels>),
-    AddFolderClick,
-    FolderInputClear,
-    FolderInputConfirm,
+    GroupClick(PartitionTarget),
+    GroupContextMenu(GroupId, Point<Pixels>),
+    AddGroupClick,
+    GroupInputClear,
+    GroupInputConfirm,
     MoreClick,
 }
 
 pub type ControlBarEventCallback = Arc<dyn Fn(ControlBarEvent, &mut Window, &mut App) + 'static>;
 
-/// Light-theme control bar: inline search, colored partition pills, and folder actions.
+/// Light-theme control bar: inline search, colored partition pills, and group actions.
 pub struct ControlBar<'a> {
-    pub folders: &'a [FolderPill],
+    pub groups: &'a [GroupPill],
     pub selected_partition: &'a PartitionTarget,
     pub hovered: Option<&'a ControlHoverTarget>,
     pub search_mode: SearchMode,
     pub search_input: &'a Entity<TextInput>,
-    pub create_folder_input: Option<&'a Entity<TextInput>>,
-    pub inline_rename: Option<(&'a FolderId, &'a Entity<TextInput>)>,
+    pub create_group_input: Option<&'a Entity<TextInput>>,
+    pub inline_rename: Option<(&'a GroupId, &'a Entity<TextInput>)>,
+    pub group_input_error: bool,
     pub on_event: ControlBarEventCallback,
     pub theme: ThemeTokens,
 }
@@ -243,7 +244,7 @@ impl<'a> ControlBar<'a> {
 
     pub fn render_element(self) -> AnyElement {
         let mut pills = div()
-            .id("folder-pills-scroll")
+            .id("group-pills-scroll")
             .flex_1()
             .min_w_0()
             .flex()
@@ -257,16 +258,16 @@ impl<'a> ControlBar<'a> {
         let soft_shadow: Hsla = self.theme.shadow_soft.into();
         let strong_shadow: Hsla = self.theme.shadow_strong.into();
 
-        for (index, pill) in self.folders.iter().enumerate() {
+        for (index, pill) in self.groups.iter().enumerate() {
             let is_active = self.selected_partition == &pill.target;
             let inline_rename_input = match (&pill.target, self.inline_rename) {
-                (PartitionTarget::Folder(id), Some((editing_id, input))) if id == editing_id => {
+                (PartitionTarget::Group(id), Some((editing_id, input))) if id == editing_id => {
                     Some(input)
                 }
                 _ => None,
             };
             let is_editing = inline_rename_input.is_some();
-            let target = ControlHoverTarget::Folder(pill.target.clone());
+            let target = ControlHoverTarget::Group(pill.target.clone());
             let is_hovered = !is_editing && self.hovered == Some(&target);
             let target_val = if is_hovered { 1.0_f32 } else { 0.0_f32 };
             let on_hover = self.on_event.clone();
@@ -310,7 +311,9 @@ impl<'a> ControlBar<'a> {
                 ..base_bg
             };
             let base_border: Hsla = if is_editing {
-                if is_light_pill {
+                if self.group_input_error {
+                    self.theme.danger.into()
+                } else if is_light_pill {
                     self.theme.header_ink.opacity(0.45).into()
                 } else {
                     white().opacity(0.85)
@@ -331,7 +334,7 @@ impl<'a> ControlBar<'a> {
             };
 
             let mut button = div()
-                .id(("folder-pill-visual", index))
+                .id(("group-pill-visual", index))
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -389,7 +392,7 @@ impl<'a> ControlBar<'a> {
                             })
                             .on_click(move |_event, window, cx| {
                                 cx.stop_propagation();
-                                on_confirm(ControlBarEvent::FolderInputConfirm, window, cx);
+                                on_confirm(ControlBarEvent::GroupInputConfirm, window, cx);
                             })
                             .child(
                                 svg()
@@ -413,7 +416,7 @@ impl<'a> ControlBar<'a> {
             }
 
             let animated_button = button.with_spring(
-                ("folder-pill-spring", index),
+                ("group-pill-spring", index),
                 SpringAnimation::new(HOVER_SPRING).to(target_val),
                 move |el, t| {
                     let t_clamped = t.clamp(0.0, 1.0);
@@ -441,7 +444,7 @@ impl<'a> ControlBar<'a> {
             // Use a concentric rounded_full border wrapper instead of BoxShadow spread_radius,
             // because GPUI's spread_radius dilates bounds without increasing corner_radii.
             let mut pill_frame = div()
-                .id(("folder-pill-frame", index))
+                .id(("group-pill-frame", index))
                 .relative()
                 .flex()
                 .rounded_full()
@@ -457,10 +460,10 @@ impl<'a> ControlBar<'a> {
             let pill_frame = pill_frame.child(animated_button);
 
             let mut slot = div()
-                .id(("folder-pill-slot", index))
+                .id(("group-pill-slot", index))
                 .relative()
                 .flex_shrink_0()
-                .px(px(9.0))
+                .px(px(2.0))
                 .py(px(4.0))
                 .on_hover(move |hovered, window, cx| {
                     on_hover(ControlBarEvent::Hover(target.clone(), *hovered), window, cx);
@@ -469,7 +472,7 @@ impl<'a> ControlBar<'a> {
             if !is_editing {
                 slot = slot.cursor_pointer().on_click(move |_event, window, cx| {
                     cx.stop_propagation();
-                    on_click(ControlBarEvent::FolderClick(click_target.clone()), window, cx);
+                    on_click(ControlBarEvent::GroupClick(click_target.clone()), window, cx);
                 });
             }
 
@@ -478,21 +481,21 @@ impl<'a> ControlBar<'a> {
                     div()
                         .absolute()
                         .bottom_0()
-                        .left(px(17.0))
-                        .right(px(17.0))
+                        .left(px(10.0))
+                        .right(px(10.0))
                         .h(px(2.0))
                         .rounded_t(px(2.0))
                         .bg(active_ring_color),
                 );
             }
 
-            if let PartitionTarget::Folder(folder_id) = &pill.target {
+            if let PartitionTarget::Group(group_id) = &pill.target {
                 let on_context_menu = self.on_event.clone();
-                let ctx_folder_id = folder_id.clone();
+                let ctx_group_id = group_id.clone();
                 slot = slot.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                     cx.stop_propagation();
                     on_context_menu(
-                        ControlBarEvent::FolderContextMenu(ctx_folder_id.clone(), event.position),
+                        ControlBarEvent::GroupContextMenu(ctx_group_id.clone(), event.position),
                         window,
                         cx,
                     );
@@ -591,17 +594,19 @@ impl<'a> ControlBar<'a> {
             )
             .into_any_element();
 
-        let is_creating_folder = self.create_folder_input.is_some();
+        let is_creating_group = self.create_group_input.is_some();
         let is_add_hovered =
-            !is_creating_folder && self.hovered == Some(&ControlHoverTarget::AddFolder);
-        let folder_border = if is_creating_folder {
+            !is_creating_group && self.hovered == Some(&ControlHoverTarget::AddGroup);
+        let group_border = if is_creating_group && self.group_input_error {
+            self.theme.danger.into()
+        } else if is_creating_group {
             accent.opacity(0.75)
         } else if is_add_hovered {
             icon_color.opacity(0.32)
         } else {
             default_border
         };
-        let mut folder_inner_slot = div()
+        let mut group_inner_slot = div()
             .flex()
             .flex_1()
             .min_w_0()
@@ -609,18 +614,18 @@ impl<'a> ControlBar<'a> {
             .items_center()
             .justify_end()
             .overflow_hidden();
-        if let Some(folder_input) = self.create_folder_input {
-            folder_inner_slot = folder_inner_slot.child(
+        if let Some(group_input) = self.create_group_input {
+            group_inner_slot = group_inner_slot.child(
                 div()
                     .flex()
                     .flex_shrink_0()
                     .items_center()
-                    .w(px(FOLDER_PILL_WIDTH - CONTROL_BTN_SIZE))
+                    .w(px(GROUP_PILL_WIDTH - CONTROL_BTN_SIZE))
                     .h_full()
                     .child(
                         div().flex_shrink_0().pl(px(5.0)).child(self.render_clear_button(
-                            "btn-folder-clear",
-                            ControlBarEvent::FolderInputClear,
+                            "btn-group-clear",
+                            ControlBarEvent::GroupInputClear,
                         )),
                     )
                     .child(
@@ -629,44 +634,44 @@ impl<'a> ControlBar<'a> {
                             .min_w_0()
                             .h_full()
                             .px(px(2.0))
-                            .child(folder_input.clone()),
+                            .child(group_input.clone()),
                     ),
             );
         }
-        let mut folder_box = div()
-            .id("folder-input-box")
+        let mut group_box = div()
+            .id("group-input-box")
             .flex()
             .flex_shrink_0()
             .items_center()
             .h(px(CONTROL_BTN_SIZE))
             .rounded_full()
             .border_1()
-            .border_color(folder_border)
+            .border_color(group_border)
             .bg(self.theme.card_bg)
             .overflow_hidden()
-            .child(folder_inner_slot)
+            .child(group_inner_slot)
             .child(self.render_cap_button(
-                "btn-add-folder",
-                ControlHoverTarget::AddFolder,
-                if is_creating_folder {
+                "btn-add-group",
+                ControlHoverTarget::AddGroup,
+                if is_creating_group {
                     icons::CHECK
                 } else {
                     icons::PLUS
                 },
                 icon_color,
-                is_creating_folder,
-                ControlBarEvent::AddFolderClick,
+                is_creating_group,
+                ControlBarEvent::AddGroupClick,
             ));
-        if is_creating_folder {
-            folder_box = folder_box.on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+        if is_creating_group {
+            group_box = group_box.on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
             });
         }
-        let add_folder_area = folder_box
+        let add_group_area = group_box
             .with_spring(
-                "folder-pill-expand",
-                SpringAnimation::new(HOVER_SPRING).to(if is_creating_folder {
-                    FOLDER_PILL_WIDTH
+                "group-pill-expand",
+                SpringAnimation::new(HOVER_SPRING).to(if is_creating_group {
+                    GROUP_PILL_WIDTH
                 } else {
                     CONTROL_BTN_SIZE
                 }),
@@ -697,7 +702,7 @@ impl<'a> ControlBar<'a> {
                     .flex_shrink_0()
                     .items_center()
                     .gap(px(8.0))
-                    .child(add_folder_area)
+                    .child(add_group_area)
                     .child(more_btn),
             )
             .into_any_element()

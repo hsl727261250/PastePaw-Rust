@@ -1,6 +1,6 @@
-# Store clipboard history as per-folder JSONL files with external MD5 PNGs
+# Store clipboard history as per-group JSONL files with external MD5 PNGs
 
-Instead of the previously deferred SQLite database, PastePaw stores clipboard history under `~/.pastepaw-rust/history/` as one `default.jsonl` file, a `folders.json` registry, one lazy-loaded `folders/<folder_id>.jsonl` per user-created **Folder**, and external content-addressed PNG files at `images/<md5>.png` written immediately on capture. There is no cross-partition `All Clips` aggregation in memory: each **Clip** lives exclusively in either **Default History** or one **Folder**, and only **Default History** is loaded at startup and capped at 1,000 unpinned **Clip**s.
+Instead of the previously deferred SQLite database, PastePaw stores clipboard history under `~/.pastepaw-rust/history/` as one `default.jsonl` file, a `groups.json` registry (up to 100 custom **Group**s with unique trimmed, case-insensitive names), one lazy-loaded `groups/<group_id>.jsonl` per user-created **Group**, and external content-addressed PNG files at `images/<md5>.png` written immediately on capture. There is no cross-partition `All Clips` aggregation in memory: each **Clip** lives exclusively in either **Default History** or one **Group**. Only **Default History** is loaded at startup, and every partition shares `ClipList`'s 1,000-unpinned-**Clip** eviction cap (enforced on mutations, not on load).
 
 ## Considered Options
 
@@ -11,6 +11,6 @@ Instead of the previously deferred SQLite database, PastePaw stores clipboard hi
 
 ## Consequences
 
-- `default.jsonl` and each `folders/<folder_id>.jsonl` stay small and isolated; renaming a **Folder** never renames its file because filenames use UUID `folder_id`.
-- Orphaned PNG deletion and deleted **Folder** file removal happen only during explicit `save()`, scanning loaded partitions plus any unloaded `folders/<id>.jsonl` files for `<md5>.png` byte references so lazy loading never deletes a PNG still used elsewhere.
+- `default.jsonl` and each `groups/<group_id>.jsonl` stay small and isolated; renaming a **Group** never renames its file because filenames use UUID `group_id`.
+- Orphaned PNG deletion and deleted **Group** file removal happen only during explicit `save()`, scanning loaded partitions plus any unloaded `groups/<id>.jsonl` files for `<md5>.png` byte references so lazy loading never deletes a PNG still used elsewhere.
 - Switching to a different persistence trigger (debounced auto-save or exit flush) later only requires calling `HistoryStore::save()` from those call sites without changing the on-disk format.

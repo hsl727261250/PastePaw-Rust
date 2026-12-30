@@ -79,17 +79,19 @@ settings:
 history:
   default_pill: "Default"
   search_placeholder: "Search clips..."
-  folder:
-    new_placeholder: "New folder..."
-    rename_placeholder: "Rename folder..."
+  group:
+    new_placeholder: "New group..."
+    rename_placeholder: "Rename group..."
+    duplicate_name: "Group name already exists"
+    limit_reached: "Maximum of %{max} groups reached"
   empty:
     default_heading: "No clips yet"
     default_subtitle: "Copy something to your clipboard and it will appear here."
-    folder_heading: "No clips in this folder"
-    folder_subtitle: "This folder currently has no saved clips."
+    group_heading: "No clips in this group"
+    group_subtitle: "This group currently has no saved clips."
     search_heading: "No matching clips"
     search_subtitle: "Try a different search query."
-    load_error_heading: "Failed to load folder"
+    load_error_heading: "Failed to load group"
     load_error_subtitle: "Check stderr logs for details."
   card:
     default_source: "CLIPBOARD"

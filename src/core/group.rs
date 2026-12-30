@@ -1,60 +1,63 @@
-//! User-created `Folder` metadata and lazily-loaded per-folder `ClipList`.
+//! User-created `Group` metadata and lazily-loaded per-group `ClipList`.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::core::clip::{Clip, ClipList, TimestampMs};
+use crate::core::clip::{Clip, ClipList, DEFAULT_MAX_UNPINNED, TimestampMs};
 
-/// Unique identifier for a user-created `Folder`, used directly as `<id>.jsonl`.
+/// Maximum number of user-created custom `Group`s (excluding `Default History`).
+pub const MAX_GROUPS: usize = 100;
+
+/// Unique identifier for a user-created `Group`, used directly as `<id>.jsonl`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct FolderId(pub String);
+pub struct GroupId(pub String);
 
-impl FolderId {
+impl GroupId {
     pub fn new() -> Self {
         Self(Uuid::new_v4().to_string())
     }
 }
 
-impl Default for FolderId {
+impl Default for GroupId {
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Persisted metadata stored in `folders.json`.
+/// Persisted metadata stored in `groups.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FolderMeta {
-    pub id: FolderId,
+pub struct GroupMeta {
+    pub id: GroupId,
     pub name: String,
     pub color: u32,
     pub created_at: TimestampMs,
     pub sort_order: i64,
 }
 
-/// A single user-created folder instance owning its own lazily-loaded `ClipList`.
+/// A single user-created group instance owning its own lazily-loaded `ClipList`.
 #[derive(Debug)]
-pub struct Folder {
-    pub meta: FolderMeta,
+pub struct Group {
+    pub meta: GroupMeta,
     clips: Option<ClipList>,
 }
 
-impl Folder {
-    /// Creates a brand-new empty folder in memory (already loaded) with a fixed RGB color.
+impl Group {
+    /// Creates a brand-new empty group in memory (already loaded) with a fixed RGB color.
     pub fn new(name: String, color: u32, created_at: TimestampMs, sort_order: i64) -> Self {
         Self {
-            meta: FolderMeta {
-                id: FolderId::new(),
+            meta: GroupMeta {
+                id: GroupId::new(),
                 name,
                 color,
                 created_at,
                 sort_order,
             },
-            clips: Some(ClipList::new(None, false)),
+            clips: Some(ClipList::new(Some(DEFAULT_MAX_UNPINNED), false)),
         }
     }
 
-    /// Reconstructs folder metadata at startup without loading its JSONL file.
-    pub fn from_meta(meta: FolderMeta) -> Self {
+    /// Reconstructs group metadata at startup without loading its JSONL file.
+    pub fn from_meta(meta: GroupMeta) -> Self {
         Self { meta, clips: None }
     }
 
@@ -67,7 +70,11 @@ impl Folder {
     }
 
     pub fn load_clips(&mut self, clips: Vec<Clip>) {
-        self.clips = Some(ClipList::from_loaded(clips, None, false));
+        self.clips = Some(ClipList::from_loaded(
+            clips,
+            Some(DEFAULT_MAX_UNPINNED),
+            false,
+        ));
     }
 
     pub fn rename(&mut self, new_name: String) {

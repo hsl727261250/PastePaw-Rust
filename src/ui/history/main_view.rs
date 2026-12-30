@@ -2,22 +2,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, Image, ImageFormat,
-    KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels, Point, ScrollEvent, Subscription,
-    Window, div, prelude::*, px, rgb,
+    BoxShadow, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, Image,
+    ImageFormat, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels, Point, ScrollEvent,
+    Subscription, Window, div, prelude::*, px, rgb,
 };
 
 use crate::core::clipboard::{self, WriteOutcome};
-use crate::core::{ClipId, ClipKind, FolderId, HistoryStore, PartitionTarget, TimestampMs};
+use crate::core::{
+    ClipId, ClipKind, GroupError, GroupId, HistoryStore, MAX_GROUPS, PartitionTarget,
+    TimestampMs,
+};
 use crate::ui::ai::AiPanel;
 use crate::ui::history::clip_card::{ClipCardEvent, ClipEntry};
 use crate::ui::history::clip_list::{ClipList, ClipListState, EmptyState};
 use crate::ui::history::context_menu::{
     ActiveMenu, ClipContextMenu, ClipContextMenuState, ClipMenuEvent, ClipSubmenu,
-    FolderContextMenu, FolderContextMenuState, FolderMenuAction, FolderMenuEvent, MenuAction,
+    GroupContextMenu, GroupContextMenuState, GroupMenuAction, GroupMenuEvent, MenuAction,
 };
 use crate::ui::history::control_bar::{
-    ControlBar, ControlBarEvent, ControlHoverTarget, FolderPill, SearchMode,
+    ControlBar, ControlBarEvent, ControlHoverTarget, GroupPill, SearchMode,
 };
 use crate::ui::history::text_input::TextInput;
 use crate::ui::paste;
@@ -27,6 +30,7 @@ use crate::ui::shared::theme::{self, ThemeTokens};
 use crate::ui::window_shell;
 
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(1);
+const GROUP_LIMIT_HINT_DURATION: Duration = Duration::from_millis(2500);
 const INLINE_RENAME_MIN_WIDTH: f32 = 56.0;
 const INLINE_RENAME_MAX_WIDTH: f32 = 220.0;
 
@@ -51,16 +55,22 @@ pub enum ActiveOverlay {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum FolderInputMode {
+enum GroupInputMode {
     Create,
-    Rename(FolderId),
+    Rename(GroupId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupHint {
+    DuplicateName,
+    LimitReached,
 }
 
 /// Root GPUI view for the bottom clipboard history panel backed by `HistoryStore`.
 pub struct MainView {
     store: Entity<HistoryStore>,
     clip_list: ClipListState,
-    folders: Vec<FolderPill>,
+    groups: Vec<GroupPill>,
     selected_partition: PartitionTarget,
     hovered_target: Option<HoveredTarget>,
     copied_clip_id: Option<ClipId>,
@@ -69,8 +79,10 @@ pub struct MainView {
     search_mode: SearchMode,
     search_query: String,
     search_input: Entity<TextInput>,
-    folder_input_mode: Option<FolderInputMode>,
-    folder_input: Entity<TextInput>,
+    group_input_mode: Option<GroupInputMode>,
+    group_input: Entity<TextInput>,
+    group_hint: Option<GroupHint>,
+    group_hint_generation: u64,
     overlay: ActiveOverlay,
     theme: ThemeTokens,
     on_open_settings: Arc<dyn Fn() + 'static>,
@@ -80,7 +92,7 @@ pub struct MainView {
     _appearance_subscription: Subscription,
     _search_focus_subscription: Subscription,
     _search_blur_subscription: Subscription,
-    _folder_blur_subscription: Subscription,
+    _group_blur_subscription: Subscription,
     _store_subscription: Subscription,
 }
 
@@ -97,13 +109,13 @@ impl MainView {
 
         let s = crate::ui::i18n::strings();
         let search_placeholder = s.history_search_placeholder.clone();
-        let folder_placeholder = s.history_folder_new_placeholder.clone();
+        let group_placeholder = s.history_group_new_placeholder.clone();
         let search_input = cx.new(|cx| {
             let mut input = TextInput::new(search_placeholder, theme, cx);
             input.set_borderless(true);
             input
         });
-        let folder_input = cx.new(|cx| TextInput::new(folder_placeholder, theme, cx));
+        let group_input = cx.new(|cx| TextInput::new(group_placeholder, theme, cx));
 
         let weak_view = cx.weak_entity();
         search_input.update(cx, |input, _| {
@@ -125,21 +137,26 @@ impl MainView {
             );
         });
 
-        let weak_folder_view = cx.weak_entity();
-        folder_input.update(cx, |input, _| {
-            let on_submit_view = weak_folder_view.clone();
-            let on_cancel_view = weak_folder_view.clone();
+        let weak_group_view = cx.weak_entity();
+        group_input.update(cx, |input, _| {
+            let on_change_view = weak_group_view.clone();
+            let on_submit_view = weak_group_view.clone();
+            let on_cancel_view = weak_group_view.clone();
             input.set_callbacks(
-                None,
+                Some(Arc::new(move |_text, _window, cx| {
+                    let _ = on_change_view.update(cx, |this, cx| {
+                        this.clear_group_input_error(cx);
+                    });
+                })),
                 Some(Arc::new(move |text, window, cx| {
                     let name = text.to_string();
                     let _ = on_submit_view.update(cx, |this, cx| {
-                        this.submit_folder_input(name, window, cx);
+                        this.submit_group_input(name, window, cx);
                     });
                 })),
                 Some(Arc::new(move |window, cx| {
                     let _ = on_cancel_view.update(cx, |this, cx| {
-                        this.close_folder_input(window, cx);
+                        this.close_group_input(window, cx);
                     });
                 })),
             );
@@ -154,9 +171,11 @@ impl MainView {
                 } else if this.was_active {
                     this.was_active = false;
                     // Discard any unsubmitted inline rename draft when the panel loses activation.
-                    if matches!(this.folder_input_mode, Some(FolderInputMode::Rename(_))) {
-                        this.folder_input_mode = None;
+                    if matches!(this.group_input_mode, Some(GroupInputMode::Rename(_))) {
+                        this.group_input_mode = None;
                     }
+                    this.group_hint = None;
+                    this.group_hint_generation = this.group_hint_generation.wrapping_add(1);
                     window.remove_window();
                 }
             });
@@ -170,7 +189,7 @@ impl MainView {
         let _search_focus_subscription =
             cx.on_focus(&search_focus_handle, window, |this, window, cx| {
                 if this.search_mode == SearchMode::Confirmed {
-                    this.discard_folder_input(window, cx);
+                    this.discard_group_input(window, cx);
                     this.search_mode = SearchMode::Editing;
                     cx.notify();
                 }
@@ -180,10 +199,10 @@ impl MainView {
                 this.abandon_search_if_editing(false, window, cx);
             });
 
-        let folder_focus_handle = folder_input.read(cx).focus_handle(cx);
-        let _folder_blur_subscription =
-            cx.on_blur(&folder_focus_handle, window, |this, window, cx| {
-                this.discard_folder_input(window, cx);
+        let group_focus_handle = group_input.read(cx).focus_handle(cx);
+        let _group_blur_subscription =
+            cx.on_blur(&group_focus_handle, window, |this, window, cx| {
+                this.discard_group_input(window, cx);
             });
 
         let store_subscription = cx.observe(&store, |this, _, cx| {
@@ -194,7 +213,7 @@ impl MainView {
         let mut view = Self {
             store,
             clip_list: ClipListState::new(),
-            folders: Vec::new(),
+            groups: Vec::new(),
             selected_partition: PartitionTarget::Default,
             hovered_target: None,
             copied_clip_id: None,
@@ -203,8 +222,10 @@ impl MainView {
             search_mode: SearchMode::Closed,
             search_query: String::new(),
             search_input,
-            folder_input_mode: None,
-            folder_input,
+            group_input_mode: None,
+            group_input,
+            group_hint: None,
+            group_hint_generation: 0,
             overlay: ActiveOverlay::None,
             theme,
             on_open_settings,
@@ -214,7 +235,7 @@ impl MainView {
             _appearance_subscription,
             _search_focus_subscription,
             _search_blur_subscription,
-            _folder_blur_subscription,
+            _group_blur_subscription,
             _store_subscription: store_subscription,
         };
         view.refresh_from_store(None, cx);
@@ -228,7 +249,7 @@ impl MainView {
         self.search_input.update(cx, |input, cx| {
             input.set_theme(next, cx);
         });
-        self.folder_input.update(cx, |input, cx| {
+        self.group_input.update(cx, |input, cx| {
             input.set_theme(next, cx);
         });
         cx.notify();
@@ -242,16 +263,16 @@ impl MainView {
             input.set_placeholder(search_placeholder, cx);
         });
 
-        let folder_placeholder = match self.folder_input_mode {
-            Some(FolderInputMode::Rename(_)) => s.history_folder_rename_placeholder.clone(),
-            _ => s.history_folder_new_placeholder.clone(),
+        let group_placeholder = match self.group_input_mode {
+            Some(GroupInputMode::Rename(_)) => s.history_group_rename_placeholder.clone(),
+            _ => s.history_group_new_placeholder.clone(),
         };
-        self.folder_input.update(cx, |input, cx| {
-            input.set_placeholder(folder_placeholder, cx);
+        self.group_input.update(cx, |input, cx| {
+            input.set_placeholder(group_placeholder, cx);
         });
 
         let default_name = s.history_default_pill.to_string();
-        for pill in &mut self.folders {
+        for pill in &mut self.groups {
             if matches!(pill.target, PartitionTarget::Default) {
                 pill.name = default_name;
                 break;
@@ -264,7 +285,7 @@ impl MainView {
         let partition = self.selected_partition.clone();
         let query = self.search_query.clone();
 
-        let (folders, clips_result) = self.store.update(cx, |store, _| {
+        let (groups, clips_result) = self.store.update(cx, |store, _| {
             let paths = store.paths().clone();
             let clips_result = store.search(&partition, &query).map(|refs| {
                 refs.into_iter()
@@ -283,32 +304,35 @@ impl MainView {
                     .collect::<Vec<_>>()
             });
 
-            let mut folders = Vec::with_capacity(store.folders().len() + 1);
-            folders.push(FolderPill {
+            let mut groups = Vec::with_capacity(store.groups().len() + 1);
+            groups.push(GroupPill {
                 target: PartitionTarget::Default,
                 name: crate::ui::i18n::strings().history_default_pill.to_string(),
                 color: None,
                 count: Some(store.default_clips().len()),
             });
-            for folder in store.folders() {
-                folders.push(FolderPill {
-                    target: PartitionTarget::Folder(folder.meta.id.clone()),
-                    name: folder.meta.name.clone(),
-                    color: Some(folder.meta.color),
-                    count: folder.clips().map(|list| list.len()),
+            for group in store.groups() {
+                groups.push(GroupPill {
+                    target: PartitionTarget::Group(group.meta.id.clone()),
+                    name: group.meta.name.clone(),
+                    color: Some(group.meta.color),
+                    count: group.clips().map(|list| list.len()),
                 });
             }
-            (folders, clips_result)
+            (groups, clips_result)
         });
 
-        self.folders = folders;
-        if let Some(FolderInputMode::Rename(editing_id)) = &self.folder_input_mode
+        self.groups = groups;
+        if let Some(GroupInputMode::Rename(editing_id)) = &self.group_input_mode
             && !self
-                .folders
+                .groups
                 .iter()
-                .any(|pill| matches!(&pill.target, PartitionTarget::Folder(id) if id == editing_id))
+                .any(|pill| matches!(&pill.target, PartitionTarget::Group(id) if id == editing_id))
         {
-            self.folder_input_mode = None;
+            self.group_input_mode = None;
+            if self.group_hint == Some(GroupHint::DuplicateName) {
+                self.group_hint = None;
+            }
         }
         match clips_result {
             Ok(clips) => {
@@ -317,7 +341,7 @@ impl MainView {
                 } else {
                     match self.selected_partition {
                         PartitionTarget::Default => EmptyState::Default,
-                        PartitionTarget::Folder(_) => EmptyState::Folder,
+                        PartitionTarget::Group(_) => EmptyState::Group,
                     }
                 };
                 tracing::debug!(
@@ -368,7 +392,8 @@ impl MainView {
     }
 
     fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_folder_input_if_active(window, cx);
+        self.clear_group_hint();
+        self.cancel_group_input_if_active(window, cx);
         self.menu = None;
         let previous_mode = self.search_mode;
         self.search_mode = SearchMode::Editing;
@@ -443,7 +468,8 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.cancel_folder_input_if_active(window, cx);
+        self.clear_group_hint();
+        self.cancel_group_input_if_active(window, cx);
         self.abandon_search_if_editing(false, window, cx);
         self.menu = None;
         let same_partition = self.selected_partition == target;
@@ -467,13 +493,53 @@ impl MainView {
         cx.notify();
     }
 
-    fn open_create_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn clear_group_hint(&mut self) {
+        self.group_hint_generation = self.group_hint_generation.wrapping_add(1);
+        self.group_hint = None;
+    }
+
+    fn clear_group_input_error(&mut self, cx: &mut Context<Self>) {
+        if self.group_hint == Some(GroupHint::DuplicateName) {
+            self.clear_group_hint();
+            cx.notify();
+        }
+    }
+
+    fn show_group_limit_hint(&mut self, cx: &mut Context<Self>) {
+        self.group_hint_generation = self.group_hint_generation.wrapping_add(1);
+        let generation = self.group_hint_generation;
+        self.group_hint = Some(GroupHint::LimitReached);
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(GROUP_LIMIT_HINT_DURATION)
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.group_hint_generation == generation
+                    && view.group_hint == Some(GroupHint::LimitReached)
+                {
+                    view.group_hint = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn open_create_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.abandon_search_if_editing(false, window, cx);
-        self.cancel_folder_input_if_active(window, cx);
+        self.cancel_group_input_if_active(window, cx);
         self.menu = None;
-        self.folder_input_mode = Some(FolderInputMode::Create);
-        let placeholder = crate::ui::i18n::strings().history_folder_new_placeholder.clone();
-        self.folder_input.update(cx, |input, cx| {
+        if self.store.read(cx).groups().len() >= MAX_GROUPS {
+            self.focus_handle.focus(window, cx);
+            self.show_group_limit_hint(cx);
+            return;
+        }
+        self.clear_group_hint();
+        self.group_input_mode = Some(GroupInputMode::Create);
+        let placeholder = crate::ui::i18n::strings().history_group_new_placeholder.clone();
+        self.group_input.update(cx, |input, cx| {
             input.set_borderless(true);
             input.set_auto_width(None);
             input.set_text_color(None);
@@ -485,18 +551,18 @@ impl MainView {
         cx.notify();
     }
 
-    fn open_rename_folder(
+    fn open_rename_group(
         &mut self,
-        folder_id: FolderId,
+        group_id: GroupId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.abandon_search_if_editing(false, window, cx);
-        self.cancel_folder_input_if_active(window, cx);
+        self.cancel_group_input_if_active(window, cx);
         let (current_name, base_bg): (String, Hsla) = self
-            .folders
+            .groups
             .iter()
-            .find(|pill| pill.target == PartitionTarget::Folder(folder_id.clone()))
+            .find(|pill| pill.target == PartitionTarget::Group(group_id.clone()))
             .map(|pill| {
                 let bg = pill
                     .color
@@ -505,7 +571,7 @@ impl MainView {
                 (pill.name.clone(), bg)
             })
             .unwrap_or_else(|| (String::new(), self.theme.pill_all_active.into()));
-        let is_active = self.selected_partition == PartitionTarget::Folder(folder_id.clone());
+        let is_active = self.selected_partition == PartitionTarget::Group(group_id.clone());
         let pill_text_color: Hsla = if theme::is_light_background(base_bg) {
             self.theme.header_ink.into()
         } else {
@@ -516,12 +582,13 @@ impl MainView {
         } else {
             FontWeight::MEDIUM
         };
+        self.clear_group_hint();
         self.menu = None;
-        self.folder_input_mode = Some(FolderInputMode::Rename(folder_id));
+        self.group_input_mode = Some(GroupInputMode::Rename(group_id));
         let placeholder = crate::ui::i18n::strings()
-            .history_folder_rename_placeholder
+            .history_group_rename_placeholder
             .clone();
-        self.folder_input.update(cx, |input, cx| {
+        self.group_input.update(cx, |input, cx| {
             input.set_borderless(true);
             input.set_auto_width(Some((
                 px(INLINE_RENAME_MIN_WIDTH),
@@ -537,18 +604,21 @@ impl MainView {
         cx.notify();
     }
 
-    fn discard_folder_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.folder_input_mode.take().is_some() {
-            self.folder_input.update(cx, |input, cx| {
+    fn discard_group_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.group_input_mode.take().is_some() {
+            if self.group_hint == Some(GroupHint::DuplicateName) {
+                self.clear_group_hint();
+            }
+            self.group_input.update(cx, |input, cx| {
                 input.clear(window, cx);
             });
             cx.notify();
         }
     }
 
-    fn cancel_folder_input_if_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.folder_input_mode.is_some() {
-            self.close_folder_input(window, cx);
+    fn cancel_group_input_if_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.group_input_mode.is_some() {
+            self.close_group_input(window, cx);
         }
     }
 
@@ -560,15 +630,18 @@ impl MainView {
     ) {
         self.abandon_search_if_editing(restore_focus, window, cx);
         if restore_focus {
-            self.cancel_folder_input_if_active(window, cx);
+            self.cancel_group_input_if_active(window, cx);
         } else {
-            self.discard_folder_input(window, cx);
+            self.discard_group_input(window, cx);
         }
     }
 
-    fn close_folder_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.folder_input_mode.take().is_some() {
-            self.folder_input.update(cx, |input, cx| {
+    fn close_group_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.group_input_mode.take().is_some() {
+            if self.group_hint == Some(GroupHint::DuplicateName) {
+                self.clear_group_hint();
+            }
+            self.group_input.update(cx, |input, cx| {
                 input.clear(window, cx);
             });
             self.focus_handle.focus(window, cx);
@@ -576,36 +649,60 @@ impl MainView {
         }
     }
 
-    fn submit_folder_input(&mut self, raw_name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mode) = self.folder_input_mode.clone() else {
+    fn submit_group_input(&mut self, raw_name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mode) = self.group_input_mode.clone() else {
             return;
         };
         let trimmed = raw_name.trim().to_string();
-        if trimmed.is_empty() {
-            if matches!(mode, FolderInputMode::Create) {
-                self.folder_input.update(cx, |input, cx| {
+        let result = self.store.update(cx, |store, _| match &mode {
+            GroupInputMode::Create => {
+                let color = theme::web_safe_color_hex_for_name(&trimmed);
+                store
+                    .create_group(trimmed, color, TimestampMs::now())
+                    .map(|_| ())
+            }
+            GroupInputMode::Rename(group_id) => store.rename_group(group_id, trimmed),
+        });
+        match result {
+            Ok(()) => {
+                self.group_input_mode = None;
+                self.clear_group_hint();
+                self.refresh_from_store(None, cx);
+                self.group_input.update(cx, |input, cx| {
+                    input.clear(window, cx);
+                });
+                self.focus_handle.focus(window, cx);
+            }
+            Err(GroupError::EmptyName) => {
+                if matches!(mode, GroupInputMode::Create) {
+                    self.group_input.update(cx, |input, cx| {
+                        input.focus(window, cx);
+                    });
+                } else {
+                    self.close_group_input(window, cx);
+                }
+            }
+            Err(GroupError::DuplicateName) => {
+                self.group_hint_generation = self.group_hint_generation.wrapping_add(1);
+                self.group_hint = Some(GroupHint::DuplicateName);
+                self.group_input.update(cx, |input, cx| {
                     input.focus(window, cx);
                 });
+            }
+            Err(GroupError::LimitReached) => {
+                self.group_input_mode = None;
+                self.group_input.update(cx, |input, cx| {
+                    input.clear(window, cx);
+                });
+                self.focus_handle.focus(window, cx);
+                self.show_group_limit_hint(cx);
                 return;
             }
-            self.close_folder_input(window, cx);
-            return;
+            Err(GroupError::NotFound) => {
+                self.close_group_input(window, cx);
+                self.refresh_from_store(None, cx);
+            }
         }
-        self.folder_input_mode = None;
-        self.store.update(cx, |store, _| match mode {
-            FolderInputMode::Create => {
-                let color = theme::web_safe_color_hex_for_name(&trimmed);
-                store.create_folder(trimmed, color, TimestampMs::now());
-            }
-            FolderInputMode::Rename(folder_id) => {
-                store.rename_folder(&folder_id, trimmed);
-            }
-        });
-        self.refresh_from_store(None, cx);
-        self.folder_input.update(cx, |input, cx| {
-            input.clear(window, cx);
-        });
-        self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
@@ -615,26 +712,27 @@ impl MainView {
         }
     }
 
-    fn open_folder_menu(
+    fn open_group_menu(
         &mut self,
-        folder_id: FolderId,
+        group_id: GroupId,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.clear_group_hint();
         self.discard_active_inputs(true, window, cx);
-        self.menu = Some(ActiveMenu::Folder(FolderContextMenuState {
-            folder_id,
+        self.menu = Some(ActiveMenu::Group(GroupContextMenuState {
+            group_id,
             position,
         }));
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
-    fn has_custom_folders(&self) -> bool {
-        self.folders
+    fn has_custom_groups(&self) -> bool {
+        self.groups
             .iter()
-            .any(|pill| matches!(pill.target, PartitionTarget::Folder(_)))
+            .any(|pill| matches!(pill.target, PartitionTarget::Group(_)))
     }
 
     fn open_clip_menu(
@@ -645,6 +743,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.clear_group_hint();
         self.discard_active_inputs(true, window, cx);
         let clip_pinned = self
             .clip_list
@@ -682,31 +781,32 @@ impl MainView {
                     });
                 }
             }
-            ControlBarEvent::FolderClick(target) => self.switch_partition(target, window, cx),
-            ControlBarEvent::FolderContextMenu(folder_id, position) => {
-                self.open_folder_menu(folder_id, position, window, cx);
+            ControlBarEvent::GroupClick(target) => self.switch_partition(target, window, cx),
+            ControlBarEvent::GroupContextMenu(group_id, position) => {
+                self.open_group_menu(group_id, position, window, cx);
             }
-            ControlBarEvent::AddFolderClick => {
-                if self.folder_input_mode == Some(FolderInputMode::Create) {
-                    let name = self.folder_input.read(cx).text().to_string();
-                    self.submit_folder_input(name, window, cx);
+            ControlBarEvent::AddGroupClick => {
+                if self.group_input_mode == Some(GroupInputMode::Create) {
+                    let name = self.group_input.read(cx).text().to_string();
+                    self.submit_group_input(name, window, cx);
                 } else {
-                    self.open_create_folder(window, cx);
+                    self.open_create_group(window, cx);
                 }
             }
-            ControlBarEvent::FolderInputClear => {
-                if self.folder_input.read(cx).text().trim().is_empty() {
-                    self.close_folder_input(window, cx);
+            ControlBarEvent::GroupInputClear => {
+                if self.group_input.read(cx).text().trim().is_empty() {
+                    self.close_group_input(window, cx);
                 } else {
-                    self.folder_input.update(cx, |input, cx| {
+                    self.clear_group_input_error(cx);
+                    self.group_input.update(cx, |input, cx| {
                         input.clear(window, cx);
                         input.focus(window, cx);
                     });
                 }
             }
-            ControlBarEvent::FolderInputConfirm => {
-                let name = self.folder_input.read(cx).text().to_string();
-                self.submit_folder_input(name, window, cx);
+            ControlBarEvent::GroupInputConfirm => {
+                let name = self.group_input.read(cx).text().to_string();
+                self.submit_group_input(name, window, cx);
             }
             ControlBarEvent::MoreClick => {
                 self.discard_active_inputs(false, window, cx);
@@ -748,10 +848,10 @@ impl MainView {
         match event {
             ClipMenuEvent::Dismiss => self.close_menu(cx),
             ClipMenuEvent::SubmenuOpen(submenu) => {
-                let has_custom_folders = self.has_custom_folders();
+                let has_custom_groups = self.has_custom_groups();
                 if let Some(ActiveMenu::Clip(menu)) = self.menu.as_mut() {
                     let next = match submenu {
-                        Some(ClipSubmenu::MoveTo) if has_custom_folders => {
+                        Some(ClipSubmenu::MoveTo) if has_custom_groups => {
                             Some(ClipSubmenu::MoveTo)
                         }
                         Some(ClipSubmenu::AiAnalyze) if menu.clip_kind == ClipKind::Text => {
@@ -803,10 +903,10 @@ impl MainView {
                             }
                         }
                     }
-                    MenuAction::MoveTo(target_folder_id) => {
+                    MenuAction::MoveTo(target_group_id) => {
                         let removed_index = self.clip_list.index_of(&menu.clip_id);
                         let from = self.selected_partition.clone();
-                        let to = PartitionTarget::Folder(target_folder_id.clone());
+                        let to = PartitionTarget::Group(target_group_id.clone());
                         let clip_id = menu.clip_id;
                         let moved = self.store.update(cx, |store, _| {
                             store.move_clip(&from, &to, &clip_id, TimestampMs::now())
@@ -817,9 +917,9 @@ impl MainView {
                             Err(err) => {
                                 tracing::error!(
                                     clip_id = %clip_id.0,
-                                    folder_id = %target_folder_id.0,
+                                    group_id = %target_group_id.0,
                                     error = %err,
-                                    "failed to move clip to folder"
+                                    "failed to move clip to group"
                                 );
                             }
                         }
@@ -857,30 +957,31 @@ impl MainView {
         }
     }
 
-    fn handle_folder_menu_event(
+    fn handle_group_menu_event(
         &mut self,
-        event: FolderMenuEvent,
+        event: GroupMenuEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
-            FolderMenuEvent::Dismiss => self.close_menu(cx),
-            FolderMenuEvent::Action(action) => {
-                if !matches!(self.menu, Some(ActiveMenu::Folder(_))) {
+            GroupMenuEvent::Dismiss => self.close_menu(cx),
+            GroupMenuEvent::Action(action) => {
+                if !matches!(self.menu, Some(ActiveMenu::Group(_))) {
                     return;
                 }
-                let Some(ActiveMenu::Folder(menu)) = self.menu.take() else {
+                let Some(ActiveMenu::Group(menu)) = self.menu.take() else {
                     return;
                 };
                 match action {
-                    FolderMenuAction::Rename => {
-                        self.open_rename_folder(menu.folder_id, window, cx);
+                    GroupMenuAction::Rename => {
+                        self.open_rename_group(menu.group_id, window, cx);
                     }
-                    FolderMenuAction::Delete => {
+                    GroupMenuAction::Delete => {
+                        self.clear_group_hint();
                         self.store.update(cx, |store, _| {
-                            store.delete_folder(&menu.folder_id);
+                            store.delete_group(&menu.group_id);
                         });
-                        if self.selected_partition == PartitionTarget::Folder(menu.folder_id) {
+                        if self.selected_partition == PartitionTarget::Group(menu.group_id) {
                             self.selected_partition = PartitionTarget::Default;
                             self.search_mode = SearchMode::Closed;
                             self.search_query.clear();
@@ -1022,8 +1123,8 @@ impl MainView {
                 if self.menu.take().is_some() {
                     cx.stop_propagation();
                     cx.notify();
-                } else if self.folder_input_mode.is_some() {
-                    self.close_folder_input(window, cx);
+                } else if self.group_input_mode.is_some() {
+                    self.close_group_input(window, cx);
                     cx.stop_propagation();
                 } else if self.search_mode == SearchMode::Editing {
                     self.abandon_search_if_editing(true, window, cx);
@@ -1068,7 +1169,7 @@ impl MainView {
                 if !self.focus_handle.is_focused(window)
                     || self.menu.is_some()
                     || !matches!(self.overlay, ActiveOverlay::None)
-                    || self.folder_input_mode.is_some()
+                    || self.group_input_mode.is_some()
                     || self.search_mode == SearchMode::Editing
                 {
                     return;
@@ -1124,20 +1225,21 @@ impl Render for MainView {
             },
         );
 
-        let create_folder_input = matches!(self.folder_input_mode, Some(FolderInputMode::Create))
-            .then_some(&self.folder_input);
-        let inline_rename = match &self.folder_input_mode {
-            Some(FolderInputMode::Rename(folder_id)) => Some((folder_id, &self.folder_input)),
+        let create_group_input = matches!(self.group_input_mode, Some(GroupInputMode::Create))
+            .then_some(&self.group_input);
+        let inline_rename = match &self.group_input_mode {
+            Some(GroupInputMode::Rename(group_id)) => Some((group_id, &self.group_input)),
             _ => None,
         };
         let control_bar = ControlBar {
-            folders: &self.folders,
+            groups: &self.groups,
             selected_partition: &self.selected_partition,
             hovered: hovered_control,
             search_mode: self.search_mode,
             search_input: &self.search_input,
-            create_folder_input,
+            create_group_input,
             inline_rename,
+            group_input_error: self.group_hint == Some(GroupHint::DuplicateName),
             on_event: on_control_bar_event,
             theme: self.theme,
         };
@@ -1155,6 +1257,10 @@ impl Render for MainView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, window, cx| {
+                    if this.group_hint == Some(GroupHint::LimitReached) {
+                        this.clear_group_hint();
+                        cx.notify();
+                    }
                     this.discard_active_inputs(true, window, cx);
                 }),
             )
@@ -1179,6 +1285,39 @@ impl Render for MainView {
                     .on_scroll(cx.listener(Self::handle_scroll_wheel))
                     .child(clip_list.render_element()),
             );
+
+        if let Some(hint) = self.group_hint {
+            let s = crate::ui::i18n::strings();
+            let message = match hint {
+                GroupHint::DuplicateName => s.history_group_duplicate_name.to_string(),
+                GroupHint::LimitReached => s.history_group_limit_reached(MAX_GROUPS),
+            };
+            let danger: Hsla = self.theme.danger.into();
+            panel = panel.child(
+                div()
+                    .id("group-hint-pill")
+                    .absolute()
+                    .top(px(layout::CONTROL_BAR_HEIGHT + 4.0))
+                    .right(px(layout::SIDE_PADDING))
+                    .flex()
+                    .items_center()
+                    .px(px(12.0))
+                    .py(px(5.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(danger.opacity(0.65))
+                    .bg(self.theme.card_bg)
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(danger)
+                    .shadow(vec![
+                        BoxShadow::new(px(0.0), px(2.0), self.theme.shadow_soft.into())
+                            .blur_radius(px(8.0)),
+                    ])
+                    .child(message),
+            );
+        }
 
         if let ActiveOverlay::AskAi {
             prompt,
@@ -1208,11 +1347,11 @@ impl Render for MainView {
         match &self.menu {
             None => {}
             Some(ActiveMenu::Clip(menu_state)) => {
-                let move_folders: Vec<(FolderId, String)> = self
-                    .folders
+                let move_groups: Vec<(GroupId, String)> = self
+                    .groups
                     .iter()
                     .filter_map(|pill| match &pill.target {
-                        PartitionTarget::Folder(id) => Some((id.clone(), pill.name.clone())),
+                        PartitionTarget::Group(id) => Some((id.clone(), pill.name.clone())),
                         PartitionTarget::Default => None,
                     })
                     .collect();
@@ -1227,7 +1366,7 @@ impl Render for MainView {
                 panel = panel.child(
                     ClipContextMenu {
                         state: menu_state,
-                        move_folders: &move_folders,
+                        move_groups: &move_groups,
                         viewport: window.viewport_size(),
                         on_event,
                         theme: self.theme,
@@ -1235,18 +1374,18 @@ impl Render for MainView {
                     .render_element(),
                 );
             }
-            Some(ActiveMenu::Folder(folder_menu_state)) => {
+            Some(ActiveMenu::Group(group_menu_state)) => {
                 let weak_menu = cx.weak_entity();
                 let on_event = Arc::new(
-                    move |event: FolderMenuEvent, window: &mut Window, cx: &mut gpui::App| {
+                    move |event: GroupMenuEvent, window: &mut Window, cx: &mut gpui::App| {
                         let _ = weak_menu.update(cx, |this, cx| {
-                            this.handle_folder_menu_event(event, window, cx);
+                            this.handle_group_menu_event(event, window, cx);
                         });
                     },
                 );
                 panel = panel.child(
-                    FolderContextMenu {
-                        state: folder_menu_state,
+                    GroupContextMenu {
+                        state: group_menu_state,
                         viewport: window.viewport_size(),
                         on_event,
                         theme: self.theme,

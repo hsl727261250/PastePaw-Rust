@@ -79,17 +79,19 @@ settings:
 history:
   default_pill: "默认"
   search_placeholder: "搜索剪贴内容…"
-  folder:
-    new_placeholder: "新建文件夹…"
-    rename_placeholder: "重命名文件夹…"
+  group:
+    new_placeholder: "新建分组…"
+    rename_placeholder: "重命名分组…"
+    duplicate_name: "分组名称已存在"
+    limit_reached: "最多只能创建 %{max} 个分组"
   empty:
     default_heading: "暂无剪贴记录"
     default_subtitle: "复制内容到剪贴板后将显示在这里。"
-    folder_heading: "此文件夹暂无剪贴记录"
-    folder_subtitle: "当前文件夹还没有保存的剪贴记录。"
+    group_heading: "此分组暂无剪贴记录"
+    group_subtitle: "当前分组还没有保存的剪贴记录。"
     search_heading: "未找到匹配的剪贴记录"
     search_subtitle: "请尝试其他搜索关键词。"
-    load_error_heading: "加载文件夹失败"
+    load_error_heading: "加载分组失败"
     load_error_subtitle: "请查看 stderr 日志了解详情。"
   card:
     default_source: "剪贴板"

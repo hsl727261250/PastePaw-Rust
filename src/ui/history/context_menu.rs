@@ -5,12 +5,12 @@ use gpui::{
     SharedString, Size, Window, anchored, deferred, div, point, prelude::*, px, size, svg,
 };
 
-use crate::core::{ClipId, ClipKind, FolderId};
+use crate::core::{ClipId, ClipKind, GroupId};
 use crate::ui::shared::icons;
 use crate::ui::shared::theme::ThemeTokens;
 
 pub const MENU_WIDTH: f32 = 152.0;
-pub const FOLDER_MENU_WIDTH: f32 = 132.0;
+pub const GROUP_MENU_WIDTH: f32 = 132.0;
 pub const MOVE_SUBMENU_WIDTH: f32 = 160.0;
 pub const SUBMENU_WIDTH: f32 = 128.0;
 pub const MENU_ITEM_HEIGHT: f32 = 30.0;
@@ -19,14 +19,14 @@ pub const MENU_BORDER: f32 = 1.0;
 pub const WINDOW_MARGIN: f32 = 8.0;
 
 const MAIN_ITEM_COUNT: usize = 5;
-const FOLDER_ITEM_COUNT: usize = 2;
+const GROUP_ITEM_COUNT: usize = 2;
 const MOVE_TO_INDEX: usize = 2;
 const AI_ANALYZE_INDEX: usize = 3;
 
 pub const MAIN_MENU_HEIGHT: f32 =
     MENU_PADDING * 2.0 + MENU_BORDER * 2.0 + MAIN_ITEM_COUNT as f32 * MENU_ITEM_HEIGHT;
-pub const FOLDER_MENU_HEIGHT: f32 =
-    MENU_PADDING * 2.0 + MENU_BORDER * 2.0 + FOLDER_ITEM_COUNT as f32 * MENU_ITEM_HEIGHT;
+pub const GROUP_MENU_HEIGHT: f32 =
+    MENU_PADDING * 2.0 + MENU_BORDER * 2.0 + GROUP_ITEM_COUNT as f32 * MENU_ITEM_HEIGHT;
 
 const MENU_PRIORITY: usize = 10;
 
@@ -88,14 +88,14 @@ impl ClipSubmenu {
 pub enum MenuAction {
     Copy,
     Pin,
-    MoveTo(FolderId),
+    MoveTo(GroupId),
     AiAnalyze(AiAnalyzePreset),
     Delete,
 }
 
-/// Actions emitted by the custom folder pill context menu.
+/// Actions emitted by the custom group pill context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FolderMenuAction {
+pub enum GroupMenuAction {
     Rename,
     Delete,
 }
@@ -127,10 +127,10 @@ impl ClipContextMenuState {
     }
 }
 
-/// Open folder pill context menu state owned by `MainView`.
+/// Open group pill context menu state owned by `MainView`.
 #[derive(Debug, Clone)]
-pub struct FolderContextMenuState {
-    pub folder_id: FolderId,
+pub struct GroupContextMenuState {
+    pub group_id: GroupId,
     pub position: Point<Pixels>,
 }
 
@@ -206,7 +206,7 @@ pub fn compute_menu_layout(
 #[derive(Debug, Clone)]
 pub enum ActiveMenu {
     Clip(ClipContextMenuState),
-    Folder(FolderContextMenuState),
+    Group(GroupContextMenuState),
 }
 
 /// Events emitted by `ClipContextMenu`.
@@ -217,15 +217,15 @@ pub enum ClipMenuEvent {
     Dismiss,
 }
 
-/// Events emitted by `FolderContextMenu`.
+/// Events emitted by `GroupContextMenu`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FolderMenuEvent {
-    Action(FolderMenuAction),
+pub enum GroupMenuEvent {
+    Action(GroupMenuAction),
     Dismiss,
 }
 
 pub type ClipMenuEventCallback = Arc<dyn Fn(ClipMenuEvent, &mut Window, &mut App) + 'static>;
-pub type FolderMenuEventCallback = Arc<dyn Fn(FolderMenuEvent, &mut Window, &mut App) + 'static>;
+pub type GroupMenuEventCallback = Arc<dyn Fn(GroupMenuEvent, &mut Window, &mut App) + 'static>;
 
 struct MenuItemSpec {
     id: ElementId,
@@ -366,7 +366,7 @@ fn render_menu_item(
 /// Minimal text-only floating context menu for clip cards (platform-agnostic GPUI overlay).
 pub struct ClipContextMenu<'a> {
     pub state: &'a ClipContextMenuState,
-    pub move_folders: &'a [(FolderId, String)],
+    pub move_groups: &'a [(GroupId, String)],
     pub viewport: Size<Pixels>,
     pub on_event: ClipMenuEventCallback,
     pub theme: ThemeTokens,
@@ -374,7 +374,7 @@ pub struct ClipContextMenu<'a> {
 
 impl<'a> ClipContextMenu<'a> {
     pub fn render_element(self) -> AnyElement {
-        let move_enabled = !self.move_folders.is_empty();
+        let move_enabled = !self.move_groups.is_empty();
         let text_enabled = self.state.clip_kind == ClipKind::Text;
         let active_submenu = match self.state.open_submenu {
             Some(ClipSubmenu::MoveTo) if move_enabled => Some(ClipSubmenu::MoveTo),
@@ -382,7 +382,7 @@ impl<'a> ClipContextMenu<'a> {
             _ => None,
         };
         let (layout_submenu, submenu_item_count) = match active_submenu {
-            Some(ClipSubmenu::MoveTo) => (ClipSubmenu::MoveTo, self.move_folders.len()),
+            Some(ClipSubmenu::MoveTo) => (ClipSubmenu::MoveTo, self.move_groups.len()),
             Some(ClipSubmenu::AiAnalyze) => (ClipSubmenu::AiAnalyze, AiAnalyzePreset::ALL.len()),
             None => (ClipSubmenu::AiAnalyze, AiAnalyzePreset::ALL.len()),
         };
@@ -525,7 +525,7 @@ impl<'a> ClipContextMenu<'a> {
         match active_submenu {
             Some(ClipSubmenu::MoveTo) => {
                 let needs_scroll =
-                    raw_submenu_height(self.move_folders.len()) > max_submenu_height(self.viewport);
+                    raw_submenu_height(self.move_groups.len()) > max_submenu_height(self.viewport);
                 let mut submenu = render_menu_surface(
                     "clip-context-move-submenu",
                     MOVE_SUBMENU_WIDTH,
@@ -541,12 +541,12 @@ impl<'a> ClipContextMenu<'a> {
                     list = list.flex_1().min_h_0().overflow_y_scroll();
                 }
 
-                for (idx, (folder_id, name)) in self.move_folders.iter().enumerate() {
+                for (idx, (group_id, name)) in self.move_groups.iter().enumerate() {
                     let on_action = self.on_event.clone();
-                    let folder_id = folder_id.clone();
+                    let group_id = group_id.clone();
                     list = list.child(render_menu_item(
                         MenuItemSpec {
-                            id: ("ctx-menu-move-folder", idx).into(),
+                            id: ("ctx-menu-move-group", idx).into(),
                             label: name.clone().into(),
                             enabled: true,
                             danger: false,
@@ -556,7 +556,7 @@ impl<'a> ClipContextMenu<'a> {
                         self.theme,
                         Some(move |window: &mut Window, cx: &mut App| {
                             on_action(
-                                ClipMenuEvent::Action(MenuAction::MoveTo(folder_id.clone())),
+                                ClipMenuEvent::Action(MenuAction::MoveTo(group_id.clone())),
                                 window,
                                 cx,
                             )
@@ -619,34 +619,34 @@ impl<'a> ClipContextMenu<'a> {
     }
 }
 
-/// Floating context menu for custom folder pills (`Rename` / `Delete`).
-pub struct FolderContextMenu<'a> {
-    pub state: &'a FolderContextMenuState,
+/// Floating context menu for custom group pills (`Rename` / `Delete`).
+pub struct GroupContextMenu<'a> {
+    pub state: &'a GroupContextMenuState,
     pub viewport: Size<Pixels>,
-    pub on_event: FolderMenuEventCallback,
+    pub on_event: GroupMenuEventCallback,
     pub theme: ThemeTokens,
 }
 
-impl<'a> FolderContextMenu<'a> {
+impl<'a> GroupContextMenu<'a> {
     pub fn render_element(self) -> AnyElement {
         let origin = clamped_origin(
             self.state.position,
             self.viewport,
-            FOLDER_MENU_WIDTH,
-            FOLDER_MENU_HEIGHT,
+            GROUP_MENU_WIDTH,
+            GROUP_MENU_HEIGHT,
         );
         let on_dismiss = self.on_event.clone();
-        let backdrop = render_menu_backdrop("folder-context-menu-backdrop", move |window, cx| {
-            on_dismiss(FolderMenuEvent::Dismiss, window, cx);
+        let backdrop = render_menu_backdrop("group-context-menu-backdrop", move |window, cx| {
+            on_dismiss(GroupMenuEvent::Dismiss, window, cx);
         });
         let on_rename = self.on_event.clone();
         let on_delete = self.on_event;
 
         let s = crate::ui::i18n::strings();
-        let menu = render_menu_surface("folder-context-menu", FOLDER_MENU_WIDTH, self.theme)
+        let menu = render_menu_surface("group-context-menu", GROUP_MENU_WIDTH, self.theme)
             .child(render_menu_item(
                 MenuItemSpec {
-                    id: "folder-ctx-rename".into(),
+                    id: "group-ctx-rename".into(),
                     label: s.history_menu_rename.clone(),
                     enabled: true,
                     danger: false,
@@ -655,13 +655,13 @@ impl<'a> FolderContextMenu<'a> {
                 },
                 self.theme,
                 Some(move |window: &mut Window, cx: &mut App| {
-                    on_rename(FolderMenuEvent::Action(FolderMenuAction::Rename), window, cx)
+                    on_rename(GroupMenuEvent::Action(GroupMenuAction::Rename), window, cx)
                 }),
                 |_hovered, _window, _cx| {},
             ))
             .child(render_menu_item(
                 MenuItemSpec {
-                    id: "folder-ctx-delete".into(),
+                    id: "group-ctx-delete".into(),
                     label: s.history_menu_delete.clone(),
                     enabled: true,
                     danger: true,
@@ -670,7 +670,7 @@ impl<'a> FolderContextMenu<'a> {
                 },
                 self.theme,
                 Some(move |window: &mut Window, cx: &mut App| {
-                    on_delete(FolderMenuEvent::Action(FolderMenuAction::Delete), window, cx)
+                    on_delete(GroupMenuEvent::Action(GroupMenuAction::Delete), window, cx)
                 }),
                 |_hovered, _window, _cx| {},
             ));

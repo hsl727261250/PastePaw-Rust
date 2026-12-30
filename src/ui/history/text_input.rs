@@ -20,7 +20,7 @@ pub type InputCancelCallback = Arc<dyn Fn(&mut Window, &mut App) + 'static>;
 const MASK_CHAR: char = '•';
 const MASK_CHAR_LEN: usize = MASK_CHAR.len_utf8();
 
-/// Single-line text input reused by inline search, folder controls, and settings fields.
+/// Single-line text input reused by inline search, group controls, and settings fields.
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,

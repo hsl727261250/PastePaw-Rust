@@ -3,7 +3,7 @@
 > 覆盖范围：截至提交 `65824a8`（`feat(history): add pin/move menu actions, web-safe colors, and pill focus halo`）已开发的功能。  
 > 目标平台：**Windows 11 26H2+** 与 **Ubuntu 26.04 + GNOME Wayland+**（`pastepaw-rust@local` 扩展，`ProtocolVersion == 1`，`metadata.json` 最小整数 `"version": 1` / `"version-name": "0.1.0"`）。  
 > 版本策略：当前处于 `0.1.0` 全新开发阶段，尚无已发布版本，不考虑任何向后兼容性。  
-> 数据目录：`~/.pastepaw-rust/history/`（包含 `default.jsonl`、`folders.json`、`folders/<folder_id>.jsonl`、`images/<md5>.png`）。
+> 数据目录：`~/.pastepaw-rust/history/`（包含 `default.jsonl`、`groups.json`、`groups/<group_id>.jsonl`、`images/<md5>.png`）。
 
 ---
 
@@ -87,7 +87,7 @@
 | TC-CAP-08 | 双平台 | P0 | `Default` 内按 MD5 去重与更新时间戳 | `Default` 中已有 `A`、`B`（`B` 最新） | 再次在外部应用复制 `A`（可换用不同来源应用） | 不产生重复卡片；原 `A` 的 `id` 与置顶状态保持不变，但 `created_at` 更新至最新并排到未置顶区最前，`source_app` 更新为新来源应用。 |
 | TC-CAP-09 | 双平台 | P1 | `Default` 1,000 条上限与置顶免淘汰 | 通过脚本或测试数据向 `Default` 插入 1 条置顶 + 1,001 条未置顶剪贴板 | 观察 `Default` 条数及内容 | 置顶条目保留；最旧未置顶条目被淘汰；总计 `1,001` 条（1 置顶 + 1,000 未置顶）。 |
 | TC-CAP-10 | 双平台 | P0 | **Self-Paste** 抑制（粘贴/复制按钮） | `Default` 中已有较旧条目 `A`、最新条目 `B` | 点击 `A` 的复制按钮、右键 `Copy` 或左键粘贴 `A` | 系统剪贴板内容变为 `A`；历史列表中**不新增**条目，且 `A` 的位置**不上移**（时间戳不刷新）。 |
-| TC-CAP-11 | 双平台 | P1 | 搜索/文件夹 `TextInput` 复制剪切抑制 | 打开历史面板搜索栏或文件夹输入框 | 在输入框中选中文本执行 `Ctrl+C` / `Ctrl+X` | 剪贴板写入成功，但历史列表中不产生新条目。 |
+| TC-CAP-11 | 双平台 | P1 | 搜索/分组 `TextInput` 复制剪切抑制 | 打开历史面板搜索栏或分组输入框 | 在输入框中选中文本执行 `Ctrl+C` / `Ctrl+X` | 剪贴板写入成功，但历史列表中不产生新条目。 |
 | TC-CAP-12 | Linux | P0 | 全链路剪贴板走 `ShellHelper` | Ubuntu GNOME Wayland 运行中 | 在 `TextInput` 内执行 `Ctrl+C` / `Ctrl+X` / `Ctrl+V`，以及复制/粘贴图片与文本 | 读写均经由 `org.pastepaw.ShellHelper.Clipboard`（`owner_client == "pastepaw-rust"`），无 GPUI clipboard 回退；若扩展运行中重启/断连，日志报错且应用不崩溃。 |
 
 ### 2.5 历史面板 UI 展示、排序与导航
@@ -99,8 +99,8 @@
 | TC-UI-03 | 双平台 | P0 | 置顶排序规则 | 依次创建 `old`、`mid`、`new`，先置顶 `new` 再置顶 `old` | 查看列表顺序，再取消置顶 `old` | 置顶后顺序为：`old`（最近置顶）、`new`、`mid`；取消置顶 `old` 后恢复原 `created_at` 排序：`new`、`mid`、`old`；置顶卡片为浅琥珀底 `#fffbeb`、琥珀边框并带 `keep` 图标。 |
 | TC-UI-04 | 双平台 | P0 | 键盘左右导航与边界不循环 | 列表卡片数量超过单屏宽度（如 10+ 张） | 按 `Right` 至最后一张后再按 `Right`；按 `Left` 至第一张后再按 `Left` | 选中边框随按键移动并自动将选中卡片水平滚动到可视区域；首尾边界不循环回绕。 |
 | TC-UI-05 | 双平台 | P1 | 鼠标滚轮水平滚动与触控板滑动 | 列表溢出水平宽度 | 垂直滚动鼠标滚轮；使用触控板水平双指滑动 | 垂直滚轮平滑转化为水平滚动卡片条；触控板水平手势保持原生水平滚动；若右键菜单正打开，滚动会关闭菜单。 |
-| TC-UI-06 | 双平台 | P1 | 空状态与错误提示文案 | 分别切换到空 `Default`、空 `Folder`、无匹配搜索结果、损坏不可读的 `Folder` | 查看列表区 | 依次显示：<br>- `No clips yet`<br>- `No clips in this folder`<br>- `No matching clips`<br>- `Failed to load folder` |
-| TC-UI-07 | 双平台 | P0 | `Esc` 分层关闭优先级 | 按需叠加打开面板、AI 覆盖层、搜索栏、文件夹输入框、右键菜单 | 连续多次按 `Esc` | 关闭顺序严格为：右键菜单 → 文件夹新建/重命名输入框 → 搜索栏（并清空查询词）→ AI 覆盖层 → 关闭历史面板并恢复焦点。 |
+| TC-UI-06 | 双平台 | P1 | 空状态与错误提示文案 | 分别切换到空 `Default`、空 `Group`、无匹配搜索结果、损坏不可读的 `Group` | 查看列表区 | 依次显示：<br>- `No clips yet`<br>- `No clips in this group`<br>- `No matching clips`<br>- `Failed to load group` |
+| TC-UI-07 | 双平台 | P0 | `Esc` 分层关闭优先级 | 按需叠加打开面板、AI 覆盖层、搜索栏、分组输入框、右键菜单 | 连续多次按 `Esc` | 关闭顺序严格为：右键菜单 → 分组新建/重命名输入框 → 搜索栏（并清空查询词）→ AI 覆盖层 → 关闭历史面板并恢复焦点。 |
 
 ### 2.6 复制与自动粘贴（Paste Method）
 
@@ -116,23 +116,23 @@
 
 | 用例编号 | 平台 | 优先级 | 测试场景 | 前置条件 | 操作步骤 | 预期结果 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| TC-MNU-01 | 双平台 | P0 | 右键菜单基础项与禁用态 | 存在文本与图片卡片；测试有/无自定义 `Folder` 两种情况 | 分别右键文本卡片与图片卡片 | 菜单显示 `Copy`、`Pin`/`Unpin`、`Move to`、`AI Analyze`、`Delete`；无自定义文件夹时 `Move to` 禁用；图片卡片 `AI Analyze` 禁用；悬停其它主项自动收起已展开子菜单。 |
-| TC-MNU-02 | 双平台 | P0 | `Move to` 移动到自定义 `Folder` 及去重 | 存在自定义 `Folder` `Notes`，`Default` 中有文本 `X` | 1. 右键 `X` → `Move to` → `Notes`<br>2. 在 `Default` 再次复制 `X`，再次移动到 `Notes` | 1. `X` 从 `Default` 移除并出现在 `Notes`；面板选中自动落到相邻卡片。<br>2. `Notes` 内不产生重复条目，保留原 `id` 并更新 `created_at`。 |
-| TC-MNU-03 | 双平台 | P1 | `Move to` 菜单边界翻转与超长滚动 | 创建 15+ 个自定义 `Folder`；在面板最右侧卡片上右键 | 打开 `Move to` 子菜单 | 主菜单钳制在 `8px` 边距内；右侧空间不足时子菜单自动向左翻转；条目超出面板高度时子菜单支持垂直滚动。 |
+| TC-MNU-01 | 双平台 | P0 | 右键菜单基础项与禁用态 | 存在文本与图片卡片；测试有/无自定义 `Group` 两种情况 | 分别右键文本卡片与图片卡片 | 菜单显示 `Copy`、`Pin`/`Unpin`、`Move to`、`AI Analyze`、`Delete`；无自定义分组时 `Move to` 禁用；图片卡片 `AI Analyze` 禁用；悬停其它主项自动收起已展开子菜单。 |
+| TC-MNU-02 | 双平台 | P0 | `Move to` 移动到自定义 `Group` 及去重 | 存在自定义 `Group` `Notes`，`Default` 中有文本 `X` | 1. 右键 `X` → `Move to` → `Notes`<br>2. 在 `Default` 再次复制 `X`，再次移动到 `Notes` | 1. `X` 从 `Default` 移除并出现在 `Notes`；面板选中自动落到相邻卡片。<br>2. `Notes` 内不产生重复条目，保留原 `id` 并更新 `created_at`。 |
+| TC-MNU-03 | 双平台 | P1 | `Move to` 菜单边界翻转与超长滚动 | 创建 15+ 个自定义 `Group`；在面板最右侧卡片上右键 | 打开 `Move to` 子菜单 | 主菜单钳制在 `8px` 边距内；右侧空间不足时子菜单自动向左翻转；条目超出面板高度时子菜单支持垂直滚动。 |
 | TC-MNU-04 | 双平台 | P0 | `Delete` 删除卡片 | 当前分区含文本及图片卡片 | 右键卡片 → `Delete` | 卡片立即从内存列表移除，选中自动移至相邻项（删空则选中为 `None`）；图片 PNG 暂不立即从磁盘删除（待 `Save History` 清理）。 |
 | TC-MNU-05 | 双平台 | P1 | `AI Analyze` 预设子菜单打开占位层 | 右键文本卡片 | 展开 `AI Analyze`，分别点击 `Explain` / `Translate` / `More` | 弹出覆盖层 `AiPanel`，标题分别为 `Ask AI: Explain` / `Ask AI: Translate` / `Ask AI`，正文显示 `Enter a question or pick a quick prompt.`；点右上角 `X` 或按 `Esc` 可关闭。 |
 | TC-MNU-06 | 双平台 | P2 | 点击遮罩关闭菜单 | 右键菜单已打开 | 在面板内菜单外任意位置左键或右键单击 | 菜单关闭且不误触发下方卡片点击粘贴。 |
 
-### 2.8 分区与自定义 `Folder` 管理
+### 2.8 分区与自定义 `Group` 管理
 
 | 用例编号 | 平台 | 优先级 | 测试场景 | 前置条件 | 操作步骤 | 预期结果 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| TC-FLD-01 | 双平台 | P0 | 创建自定义 `Folder`（正常与空名校验） | 历史面板已打开 | 1. 点击 `+` 按钮，输入 `  Work  ` 并按 `Enter`（或点对勾）<br>2. 再次点 `+`，输入纯空格按 `Enter` | 1. 创建名为 `Work` 的彩色胶囊（颜色按名称哈希确定），自动清空输入框。<br>2. 纯空格不创建任何文件夹。 |
-| TC-FLD-02 | 双平台 | P0 | 切换分区与聚焦光晕 | 存在 `Default` 与多个自定义 `Folder` | 点击不同分区胶囊（在打开搜索栏状态下也测一次） | 选中胶囊显示白色渐变聚焦光晕与粗白边框；搜索栏自动关闭并清空查询；滚动条与选中项重置。 |
-| TC-FLD-03 | 双平台 | P0 | 重启后 `Folder` 延迟加载 | 已有保存过内容的 `Folder` `Work` | 重启应用并打开面板，观察 `Work` 胶囊，再点击它 | 首次打开时 `Work` 胶囊**不显示**数字计数（尚未加载 `<id>.jsonl`）；点击切换到 `Work` 后触发加载并显示实际条数。 |
-| TC-FLD-04 | 双平台 | P0 | 右键自定义 `Folder` 重命名（`Default` 不可右键） | 存在未加载的 `Work` | 1. 右键 `Default` 胶囊<br>2. 右键 `Work` → `Rename`，改名为 `Projects` 并确认 | 1. `Default` 不弹菜单。<br>2. 输入框预填并全选 `Work`；确认后胶囊名称变为 `Projects`，且原 JSONL 文件名不改变、未加载文件夹仍保持未加载状态。 |
-| TC-FLD-05 | 双平台 | P0 | 右键删除当前所在 `Folder` | 当前位于 `Projects`，且该文件夹已保存过文件 | 右键 `Projects` → `Delete` | 胶囊立即消失并自动切回 `Default`；磁盘上的 `<folder_id>.jsonl` 在点击托盘 `Save History` **之前仍然存在**。 |
-| TC-FLD-06 | 双平台 | P1 | 跨分区不重复去重 & `Folder` 无上限 | `Work` 中已有 `api-key` | 在外部再次复制 `api-key` | `Default` 中新增一条 `api-key`，与 `Work` 互不影响；向 `Folder` 移入超过 1,000 条未置顶内容不会触发自动淘汰。 |
+| TC-GRP-01 | 双平台 | P0 | 创建自定义 `Group`（正常与空名校验） | 历史面板已打开 | 1. 点击 `+` 按钮，输入 `  Work  ` 并按 `Enter`（或点对勾）<br>2. 再次点 `+`，输入纯空格按 `Enter` | 1. 创建名为 `Work` 的彩色胶囊（颜色按名称哈希确定），自动清空输入框。<br>2. 纯空格不创建任何分组。 |
+| TC-GRP-02 | 双平台 | P0 | 切换分区与聚焦光晕 | 存在 `Default` 与多个自定义 `Group` | 点击不同分区胶囊（在打开搜索栏状态下也测一次） | 选中胶囊显示白色渐变聚焦光晕与粗白边框；搜索栏自动关闭并清空查询；滚动条与选中项重置。 |
+| TC-GRP-03 | 双平台 | P0 | 重启后 `Group` 延迟加载 | 已有保存过内容的 `Group` `Work` | 重启应用并打开面板，观察 `Work` 胶囊，再点击它 | 首次打开时 `Work` 胶囊**不显示**数字计数（尚未加载 `<id>.jsonl`）；点击切换到 `Work` 后触发加载并显示实际条数。 |
+| TC-GRP-04 | 双平台 | P0 | 右键自定义 `Group` 重命名（`Default` 不可右键） | 存在未加载的 `Work` | 1. 右键 `Default` 胶囊<br>2. 右键 `Work` → `Rename`，改名为 `Projects` 并确认 | 1. `Default` 不弹菜单。<br>2. 输入框预填并全选 `Work`；确认后胶囊名称变为 `Projects`，且原 JSONL 文件名不改变、未加载分组仍保持未加载状态。 |
+| TC-GRP-05 | 双平台 | P0 | 右键删除当前所在 `Group` | 当前位于 `Projects`，且该分组已保存过文件 | 右键 `Projects` → `Delete` | 胶囊立即消失并自动切回 `Default`；磁盘上的 `<group_id>.jsonl` 在点击托盘 `Save History` **之前仍然存在**。 |
+| TC-GRP-06 | 双平台 | P1 | 跨分区不重复去重 & `Group` 无上限 | `Work` 中已有 `api-key` | 在外部再次复制 `api-key` | `Default` 中新增一条 `api-key`，与 `Work` 互不影响；向 `Group` 移入超过 1,000 条未置顶内容不会触发自动淘汰。 |
 
 ### 2.9 单分区搜索与 `TextInput` 编辑
 
@@ -141,18 +141,18 @@
 | TC-SRC-01 | 双平台 | P0 | 打开搜索与实时单分区过滤 | `Default` 含 `apple`，`Work` 含 `banana` | 位于 `Default` 时按 `Ctrl+F`（或点搜索图标），输入 `banana` 再改为 `  APPLE  ` | `banana` 无匹配（不跨分区检索）；`  APPLE  ` 去除外层空格、大小写不敏感匹配 `apple`；已打开搜索栏时再按 `Ctrl+F` 会全选现有文本。 |
 | TC-SRC-02 | 双平台 | P1 | 词组字面匹配与有界模糊回退 | 存在 `fresh apple pie recipe`、`apple and green pie`、`PastePaw clipboard tool` 及长散乱字符文本 | 依次搜索：`apple pie`、`ppaw`、`zzqxj_nomatch` | `apple pie` 仅命中 `fresh apple pie recipe`（连续字面短语）；`ppaw` 回退有界子序列命中 `PastePaw clipboard tool`；长文本散乱字母不误命中。 |
 | TC-SRC-03 | 双平台 | P1 | 同时匹配 `source_app` 与结果排序 | 存在来源为 `Chrome`、内容不含 `chrome` 的剪贴板，以及置顶且内容含 `chrome` 的剪贴板 | 搜索 `chrome` | 两者均命中；排序遵循置顶优先，其次分数高（内容匹配优于来源匹配、词首加分），再按 `pinned_at DESC, created_at DESC`。 |
-| TC-SRC-04 | 双平台 | P0 | `TextInput` 中文 IME 输入 | 打开搜索栏或新建文件夹输入框，切换中文输入法 | 输入拼音进行候选词选择、方向键移动光标、`Backspace` 删拼音、确认上屏 | 组合态文本带下划线；组合期间 `Enter`/`Esc`/`Backspace`/`Delete`/`Left`/`Right` 均由输入法处理，不误关闭搜索栏或提交空值。 |
+| TC-SRC-04 | 双平台 | P0 | `TextInput` 中文 IME 输入 | 打开搜索栏或新建分组输入框，切换中文输入法 | 输入拼音进行候选词选择、方向键移动光标、`Backspace` 删拼音、确认上屏 | 组合态文本带下划线；组合期间 `Enter`/`Esc`/`Backspace`/`Delete`/`Left`/`Right` 均由输入法处理，不误关闭搜索栏或提交空值。 |
 | TC-SRC-05 | 双平台 | P1 | `TextInput` 快捷键与多行粘贴清洗 | 打开搜索栏 | 测试 `Ctrl+A`、`Shift+Left/Right`、`Home`/`End`、鼠标拖拽选区、粘贴含 `\r\n` 的多行文本 | 选区与光标行为正常；多行换行符被替换为单个空格，保持单行显示。 |
 
 ### 2.10 JSONL 持久化、手动保存与孤儿 PNG 清理
 
 | 用例编号 | 平台 | 优先级 | 测试场景 | 前置条件 | 操作步骤 | 预期结果 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| TC-PER-01 | 双平台 | P0 | 手动保存前不重写 JSONL，点击 `Save History` 后原子落盘 | 进行新增文本、置顶、移动、建文件夹、重命名、删文件夹等操作 | 1. 操作后、保存前检查 `~/.pastepaw-rust/history/`<br>2. 点击托盘 **Save History** 并观察 `stderr` | 1. `default.jsonl`、`folders.json` 未变更，待删文件夹 `.jsonl` 仍在。<br>2. 点击后生成/原子更新对应 JSONL 和 `folders.json`，删除待删文件夹 `.jsonl`；`stderr` 打印 `saved history (default=..., folders_saved=..., folders_deleted=..., meta=..., images_deleted=...)`。 |
-| TC-PER-02 | 双平台 | P0 | 重启恢复已保存状态，丢弃未保存变更 | 1. 做一批操作后执行 **Save History**<br>2. 再新增一条文本 `UNSAVED` 不保存直接 **Quit** 并重启 | 查看历史列表 | 已保存数据与文件夹完整恢复；`UNSAVED` 不存在。 |
-| TC-PER-03 | 双平台 | P0 | 跨未加载 `Folder` 的孤儿 PNG 安全清理 | 同一 PNG 同时存在于 `Default` 与 `Images` 文件夹并已保存 | 1. 重启（不点击 `Images` 文件夹，保持未加载）<br>2. 删除 `Default` 中该图片并 **Save History**<br>3. 再删除未加载的 `Images` 文件夹并 **Save History** | 第 2 步 `images_deleted=0`，PNG 文件**保留**（通过字节扫描未加载 `.jsonl` 保护引用）；第 3 步 `folders_deleted=1, images_deleted=1`，PNG 文件被安全删除。 |
+| TC-PER-01 | 双平台 | P0 | 手动保存前不重写 JSONL，点击 `Save History` 后原子落盘 | 进行新增文本、置顶、移动、建分组、重命名、删分组等操作 | 1. 操作后、保存前检查 `~/.pastepaw-rust/history/`<br>2. 点击托盘 **Save History** 并观察 `stderr` | 1. `default.jsonl`、`groups.json` 未变更，待删分组 `.jsonl` 仍在。<br>2. 点击后生成/原子更新对应 JSONL 和 `groups.json`，删除待删分组 `.jsonl`；`stderr` 打印 `saved history (default=..., groups_saved=..., groups_deleted=..., meta=..., images_deleted=...)`。 |
+| TC-PER-02 | 双平台 | P0 | 重启恢复已保存状态，丢弃未保存变更 | 1. 做一批操作后执行 **Save History**<br>2. 再新增一条文本 `UNSAVED` 不保存直接 **Quit** 并重启 | 查看历史列表 | 已保存数据与分组完整恢复；`UNSAVED` 不存在。 |
+| TC-PER-03 | 双平台 | P0 | 跨未加载 `Group` 的孤儿 PNG 安全清理 | 同一 PNG 同时存在于 `Default` 与 `Images` 分组并已保存 | 1. 重启（不点击 `Images` 分组，保持未加载）<br>2. 删除 `Default` 中该图片并 **Save History**<br>3. 再删除未加载的 `Images` 分组并 **Save History** | 第 2 步 `images_deleted=0`，PNG 文件**保留**（通过字节扫描未加载 `.jsonl` 保护引用）；第 3 步 `groups_deleted=1, images_deleted=1`，PNG 文件被安全删除。 |
 | TC-PER-04 | 双平台 | P1 | 损坏 JSONL / 非法 UTF-8 / 旧版置顶字段容错 | 手动在 `default.jsonl` 中插入 `{bad json`、一条缺少 `pinned_at` 但 `pinned: true` 的旧记录及一条合法新记录 | 启动程序并查看 `stderr` 与面板 | 损坏行被跳过并打印告警日志；其余合法记录与旧格式置顶记录正常加载显示。 |
-| TC-PER-05 | 双平台 | P2 | `folders.json` 损坏容错 | 将 `folders.json` 内容改为 `{invalid` | 启动程序 | 记录错误日志至 `stderr`，按空文件夹列表正常启动而不崩溃。 |
+| TC-PER-05 | 双平台 | P2 | `groups.json` 损坏容错 | 将 `groups.json` 内容改为 `{invalid` | 启动程序 | 记录错误日志至 `stderr`，按空分组列表正常启动而不崩溃。 |
 
 ### 2.11 设置窗口与打包/卸载验证
 
@@ -170,7 +170,7 @@
 
 | 模块文件 | 用例数 | 测试函数 |
 | :--- | :---: | :--- |
-| `src/core.rs` | 7 | `default_dedups_and_evicts_only_unpinned_past_cap`<br>`folders_lazy_load_and_manual_save_defers_deletion`<br>`move_into_folder_dedups_by_content_hash`<br>`image_writes_immediately_and_orphan_cleanup_respects_unloaded_folders`<br>`search_trims_matches_literal_phrases_and_bounds_subsequence`<br>`pinned_clips_order_by_most_recently_pinned_first`<br>`corrupted_jsonl_lines_are_skipped_on_load` |
+| `src/core.rs` | 7 | `default_dedups_and_evicts_only_unpinned_past_cap`<br>`groups_lazy_load_and_manual_save_defers_deletion`<br>`move_into_group_dedups_by_content_hash`<br>`image_writes_immediately_and_orphan_cleanup_respects_unloaded_groups`<br>`search_trims_matches_literal_phrases_and_bounds_subsequence`<br>`pinned_clips_order_by_most_recently_pinned_first`<br>`corrupted_jsonl_lines_are_skipped_on_load` |
 | `src/core/clipboard.rs` | 9 | `select_capture_mime_follows_image_uri_text_priority`<br>`select_text_read_mime_prefers_utf8_plain_text`<br>`write_image_png_rejects_empty_and_oversized_payloads`<br>`filter_text_ignores_blank_and_preserves_indentation`<br>`parse_uri_list_filters_comments_and_joins_uris`<br>`path_to_file_uri_handles_drive_unc_and_unicode`<br>`normalize_source_app_strips_platform_suffixes`<br>`self_write_suppression_is_one_shot`<br>`decode_dib_to_png_converts_bottom_up_24bpp_and_32bpp` |
 | `src/ui/history/clip_list.rs` | 2 | `clamped_selection_index_stops_at_boundaries`<br>`selection_after_removal_picks_neighbor_or_none` |
 | `src/ui/history/context_menu.rs` | 4 | `menu_clamps_inside_bottom_right_viewport_and_flips_submenu_left`<br>`submenu_opens_right_when_space_allows_and_stays_flush`<br>`move_submenu_uses_wider_width_aligns_to_move_row_and_clamps_height`<br>`menu_clamps_top_left_margin` |
