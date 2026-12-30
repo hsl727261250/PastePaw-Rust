@@ -14,6 +14,10 @@ const SETTINGS_FILENAME: &str = "settings.json";
 pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tray_icon: Option<String>,
 }
 
 impl AppSettings {
@@ -58,6 +62,20 @@ impl AppSettings {
     pub fn save(&self, path: &Path) -> io::Result<()> {
         file_sync::write_json_pretty(path, self)
     }
+
+    /// Loads `~/.pastepaw-rust/settings.json`, applies `update`, and atomically writes it back
+    /// so independent settings callers never clobber sibling fields.
+    pub fn update_default(update: impl FnOnce(&mut Self)) -> io::Result<()> {
+        let path = Self::default_path()?;
+        Self::update(&path, update)
+    }
+
+    /// Loads settings from `path`, applies `update`, and atomically writes the result back.
+    pub fn update(path: &Path, update: impl FnOnce(&mut Self)) -> io::Result<()> {
+        let mut settings = Self::load(path);
+        update(&mut settings);
+        settings.save(path)
+    }
 }
 
 #[cfg(test)]
@@ -97,9 +115,24 @@ mod tests {
 
         let settings = AppSettings {
             language: Some("zh-CN".into()),
+            theme: Some("dark".into()),
+            tray_icon: Some("light".into()),
         };
         settings.save(&path).unwrap();
         assert_eq!(AppSettings::load(&path), settings);
+
+        AppSettings::update(&path, |s| {
+            s.language = Some("en".into());
+        })
+        .unwrap();
+        assert_eq!(
+            AppSettings::load(&path),
+            AppSettings {
+                language: Some("en".into()),
+                theme: Some("dark".into()),
+                tray_icon: Some("light".into()),
+            }
+        );
 
         file_sync::write_bytes(&path, b"{broken").unwrap();
         assert_eq!(AppSettings::load(&path), AppSettings::default());

@@ -22,12 +22,12 @@ use std::sync::Arc;
 
 use gpui::{
     App, Context, FocusHandle, FontWeight, Hsla, Image, ImageFormat, KeyDownEvent, ObjectFit,
-    QuitMode, Window, div, img, prelude::*, px, rgb, svg,
+    QuitMode, Subscription, Window, div, img, prelude::*, px, svg,
 };
 use gpui_platform::application;
 
 use crate::ui::shared::icons;
-use crate::ui::shared::theme::ThemeTokens;
+use crate::ui::shared::theme::{self, ThemeTokens};
 use crate::ui::window_shell;
 
 const NOTICE_TITLE: &str = "PastePaw";
@@ -164,6 +164,7 @@ struct NoticeView {
     focus_handle: FocusHandle,
     app_icon: Arc<Image>,
     theme: ThemeTokens,
+    _appearance_subscription: Subscription,
 }
 
 impl NoticeView {
@@ -174,12 +175,19 @@ impl NoticeView {
             ImageFormat::Png,
             icons::APP_ICON_PNG.to_vec(),
         ));
+        let theme = theme::tokens(window.appearance());
+        let _appearance_subscription =
+            cx.observe_window_appearance(window, |this, window, cx| {
+                this.theme = theme::tokens(window.appearance());
+                cx.notify();
+            });
 
         Self {
             spec,
             focus_handle,
             app_icon,
-            theme: ThemeTokens::default(),
+            theme,
+            _appearance_subscription,
         }
     }
 
@@ -199,8 +207,7 @@ impl Render for NoticeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let is_error = self.spec.is_error;
-        let button_bg: Hsla = if is_error { theme.danger } else { theme.accent }.into();
-        let badge_bg: Hsla = theme.danger.into();
+        let accent: Hsla = theme.accent.into();
 
         let leading = if is_error {
             div()
@@ -208,21 +215,23 @@ impl Render for NoticeView {
                 .flex_shrink_0()
                 .items_center()
                 .justify_center()
-                .w(px(36.0))
-                .h(px(36.0))
-                .rounded_full()
-                .bg(badge_bg.opacity(0.14))
+                .w(px(40.0))
+                .h(px(40.0))
+                .rounded_lg()
+                .bg(theme.surface)
+                .border_1()
+                .border_color(theme.border)
                 .child(
                     svg()
                         .data(icons::PRIORITY_HIGH)
-                        .size(px(20.0))
-                        .text_color(theme.danger),
+                        .size(px(32.0))
+                        .text_color(theme.text_primary),
                 )
         } else {
-            div().flex_shrink_0().w(px(36.0)).h(px(36.0)).child(
+            div().flex_shrink_0().w(px(40.0)).h(px(40.0)).child(
                 img(self.app_icon.clone())
-                    .w(px(36.0))
-                    .h(px(36.0))
+                    .w(px(40.0))
+                    .h(px(40.0))
                     .rounded(px(8.0))
                     .object_fit(ObjectFit::Contain),
             )
@@ -253,7 +262,7 @@ impl Render for NoticeView {
                 div()
                     .mt(px(4.0))
                     .p(px(8.0))
-                    .rounded_md()
+                    .rounded_lg()
                     .bg(theme.surface)
                     .border_1()
                     .border_color(theme.border)
@@ -279,16 +288,16 @@ impl Render for NoticeView {
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .px(px(22.0))
-            .py(px(7.0))
-            .rounded_md()
-            .bg(button_bg)
+            .h(px(32.0))
+            .px(px(16.0))
+            .rounded_lg()
+            .bg(theme.accent)
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(0xffffff))
+            .text_color(theme.text_on_accent)
             .cursor_pointer()
-            .hover(move |style| style.bg(button_bg.opacity(0.88)))
-            .active(move |style| style.bg(button_bg.opacity(0.76)))
+            .hover(move |style| style.bg(accent.opacity(0.9)))
+            .active(move |style| style.bg(accent.opacity(0.8)))
             .on_click(|_, window, _| window.remove_window())
             .child(crate::ui::i18n::strings().notice_ok.clone());
 

@@ -76,6 +76,7 @@ pub struct MainView {
     focus_handle: FocusHandle,
     was_active: bool,
     _activation_subscription: Subscription,
+    _appearance_subscription: Subscription,
     _search_focus_subscription: Subscription,
     _search_blur_subscription: Subscription,
     _folder_blur_subscription: Subscription,
@@ -88,7 +89,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let theme = ThemeTokens::default();
+        let theme = theme::tokens(window.appearance());
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
@@ -154,6 +155,11 @@ impl MainView {
                 }
             });
 
+        let _appearance_subscription =
+            cx.observe_window_appearance(window, |this, window, cx| {
+                this.refresh_theme(window, cx);
+            });
+
         let search_focus_handle = search_input.read(cx).focus_handle(cx);
         let _search_focus_subscription =
             cx.on_focus(&search_focus_handle, window, |this, window, cx| {
@@ -198,6 +204,7 @@ impl MainView {
             focus_handle,
             was_active,
             _activation_subscription: activation_subscription,
+            _appearance_subscription,
             _search_focus_subscription,
             _search_blur_subscription,
             _folder_blur_subscription,
@@ -205,6 +212,19 @@ impl MainView {
         };
         view.refresh_from_store(None, cx);
         view
+    }
+
+    /// Re-resolve palette tokens after a theme setting update or OS appearance change.
+    pub fn refresh_theme(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let next = theme::tokens(window.appearance());
+        self.theme = next;
+        self.search_input.update(cx, |input, cx| {
+            input.set_theme(next, cx);
+        });
+        self.folder_input.update(cx, |input, cx| {
+            input.set_theme(next, cx);
+        });
+        cx.notify();
     }
 
     /// Update localized labels and input placeholders after a runtime locale change.

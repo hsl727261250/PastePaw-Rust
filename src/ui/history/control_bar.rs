@@ -419,11 +419,12 @@ impl<'a> ControlBar<'a> {
         let is_search_editing = self.search_mode == SearchMode::Editing;
         let is_creating_folder = self.create_folder_input.is_some();
 
+        let icon_color: Hsla = self.theme.text_primary.into();
         let search_btn = self.render_icon_button(
             "btn-search",
             ControlHoverTarget::Search,
             search_icon,
-            self.theme.search_icon.into(),
+            icon_color,
             34.0,
             is_search_editing,
             Some(ControlBarEvent::SearchClick),
@@ -436,7 +437,7 @@ impl<'a> ControlBar<'a> {
             } else {
                 icons::PLUS
             },
-            self.theme.action_add.into(),
+            icon_color,
             32.0,
             is_creating_folder,
             Some(ControlBarEvent::AddFolderClick),
@@ -445,7 +446,7 @@ impl<'a> ControlBar<'a> {
             "btn-more",
             ControlHoverTarget::More,
             icons::MORE_HORIZONTAL,
-            self.theme.action_more.into(),
+            icon_color,
             32.0,
             false,
             None,

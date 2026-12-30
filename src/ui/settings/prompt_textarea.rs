@@ -66,6 +66,11 @@ impl PromptTextarea {
         cx.notify();
     }
 
+    pub fn set_theme(&mut self, theme: ThemeTokens, cx: &mut Context<Self>) {
+        self.theme = theme;
+        cx.notify();
+    }
+
     pub fn text(&self) -> &str {
         &self.content
     }
@@ -768,7 +773,7 @@ impl Element for TextareaElement {
             scroll_y = (caret_pos.y + line_height - bounds.size.height).clamp(px(0.0), max_scroll);
         }
 
-        let accent: Hsla = theme.search_icon.into();
+        let accent: Hsla = theme.accent.into();
         let mut selections = Vec::new();
         let cursor_quad = if selected_range.is_empty() {
             Some(fill(

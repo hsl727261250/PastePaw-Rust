@@ -98,6 +98,11 @@ impl TextInput {
         self.text_color = color;
     }
 
+    pub fn set_theme(&mut self, theme: ThemeTokens, cx: &mut Context<Self>) {
+        self.theme = theme;
+        cx.notify();
+    }
+
     pub fn set_font_weight(&mut self, weight: Option<FontWeight>) {
         self.font_weight = weight;
     }
@@ -816,7 +821,7 @@ impl Element for TextElement {
         let (accent, selection_bg): (Hsla, Hsla) = match custom_color {
             Some(c) => (c, c.opacity(0.28)),
             None => {
-                let accent: Hsla = theme.search_icon.into();
+                let accent: Hsla = theme.accent.into();
                 (accent, accent.opacity(0.22))
             }
         };
@@ -940,7 +945,7 @@ impl Render for TextInput {
         if self.borderless {
             base.h_full()
         } else {
-            let border_color: Hsla = self.theme.search_icon.into();
+            let border_color: Hsla = self.theme.accent.into();
             base.h(px(30.0))
                 .px(px(10.0))
                 .rounded_md()

@@ -22,8 +22,9 @@ use super::{
     APP_TOOLTIP, MENU_ID_HISTORY, MENU_ID_QUIT, MENU_ID_SAVE_HISTORY, MENU_ID_SEPARATOR,
     MENU_ID_SETTINGS, MENU_ID_VERSION, TrayEvent, VERSION_LABEL, event_for_menu_id,
     menu_label_history, menu_label_quit, menu_label_save_history, menu_label_settings,
-    tray_icon_png,
+    should_use_light_icon, tray_icon_png,
 };
+use crate::ui::shared::theme::{ThemeMode, TrayIconMode};
 
 const SNI_PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/MenuBar";
@@ -40,11 +41,40 @@ type IconPixmap = (i32, i32, Vec<u8>);
 type ToolTip = (String, Vec<IconPixmap>, String, String);
 type MenuLayoutNode = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
 
+struct AppearanceState {
+    theme_mode: ThemeMode,
+    tray_icon_mode: TrayIconMode,
+    system_is_dark: bool,
+    use_light_icon: bool,
+}
+
+impl AppearanceState {
+    fn new(theme_mode: ThemeMode, tray_icon_mode: TrayIconMode, system_is_dark: bool) -> Self {
+        let use_light_icon = should_use_light_icon(theme_mode, tray_icon_mode, system_is_dark);
+        Self {
+            theme_mode,
+            tray_icon_mode,
+            system_is_dark,
+            use_light_icon,
+        }
+    }
+
+    fn recompute(&mut self) -> Option<bool> {
+        let next = should_use_light_icon(self.theme_mode, self.tray_icon_mode, self.system_is_dark);
+        if next != self.use_light_icon {
+            self.use_light_icon = next;
+            Some(next)
+        } else {
+            None
+        }
+    }
+}
+
 struct StatusNotifierItem {
     tx: Sender<TrayEvent>,
-    is_dark_panel: Arc<Mutex<bool>>,
-    dark_pixmap: IconPixmap,
-    light_pixmap: IconPixmap,
+    appearance: Arc<Mutex<AppearanceState>>,
+    white_paw_pixmap: IconPixmap,
+    dark_paw_pixmap: IconPixmap,
 }
 
 #[interface(name = "org.kde.StatusNotifierItem")]
@@ -96,11 +126,15 @@ impl StatusNotifierItem {
 
     #[zbus(property)]
     fn icon_pixmap(&self) -> Vec<IconPixmap> {
-        let is_dark = *self.is_dark_panel.lock().unwrap_or_else(|e| e.into_inner());
-        let pixmap = if is_dark {
-            &self.dark_pixmap
+        let use_light_icon = self
+            .appearance
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .use_light_icon;
+        let pixmap = if use_light_icon {
+            &self.white_paw_pixmap
         } else {
-            &self.light_pixmap
+            &self.dark_paw_pixmap
         };
         vec![pixmap.clone()]
     }
@@ -156,6 +190,7 @@ impl StatusNotifierItem {
 pub(super) struct Handle {
     conn: Arc<Mutex<Option<Connection>>>,
     revision: Arc<AtomicU32>,
+    appearance: Arc<Mutex<AppearanceState>>,
 }
 
 impl Handle {
@@ -175,6 +210,32 @@ impl Handle {
             tracing::error!(error = %err, revision = next_rev, "failed to emit DBusMenu LayoutUpdated");
         } else {
             tracing::debug!(revision = next_rev, "emitted DBusMenu LayoutUpdated");
+        }
+    }
+
+    pub(super) fn set_appearance(&self, theme_mode: ThemeMode, tray_icon_mode: TrayIconMode) {
+        let changed = {
+            let mut state = self.appearance.lock().unwrap_or_else(|e| e.into_inner());
+            state.theme_mode = theme_mode;
+            state.tray_icon_mode = tray_icon_mode;
+            state.recompute()
+        };
+        if let Some(use_light_icon) = changed
+            && let Some(conn) = self.conn.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        {
+            tracing::debug!(
+                theme = theme_mode.code(),
+                tray_icon = tray_icon_mode.code(),
+                use_light_icon,
+                "tray icon appearance updated"
+            );
+            let _ = conn.emit_signal(
+                None::<&str>,
+                SNI_PATH,
+                "org.kde.StatusNotifierItem",
+                "NewIcon",
+                &(),
+            );
         }
     }
 }
@@ -370,22 +431,21 @@ fn extract_u32(value: &Value<'_>) -> Option<u32> {
     }
 }
 
-/// Detect whether the desktop prefers a dark panel icon (`tray_white.png`).
-/// Falls back to `true` (white icon) if portal detection fails or preference is unset.
-fn read_is_dark_panel(conn: &Connection) -> bool {
+/// Detect whether the desktop prefers dark app appearance (`color-scheme == 1`).
+/// Matches GPUI's Linux portal mapping: `1` = dark, `0` (no preference) or `2` (light) = light.
+fn read_system_is_dark(conn: &Connection) -> bool {
     let Ok(proxy) = Proxy::new(conn, PORTAL_SERVICE, PORTAL_PATH, PORTAL_SETTINGS_IFACE) else {
-        return true;
+        return false;
     };
     let Ok(value) = proxy.call::<_, _, OwnedValue>("Read", &(APPEARANCE_NS, COLOR_SCHEME_KEY))
     else {
-        return true;
+        return false;
     };
 
-    // Portal spec: 1 = prefer dark, 2 = prefer light, 0 = no preference.
-    !matches!(extract_u32(&Value::from(value)), Some(2))
+    matches!(extract_u32(&Value::from(value)), Some(1))
 }
 
-fn watch_color_scheme(conn: Connection, is_dark_panel: Arc<Mutex<bool>>) {
+fn watch_color_scheme(conn: Connection, appearance: Arc<Mutex<AppearanceState>>) {
     let Ok(proxy) = Proxy::new(&conn, PORTAL_SERVICE, PORTAL_PATH, PORTAL_SETTINGS_IFACE) else {
         return;
     };
@@ -402,12 +462,18 @@ fn watch_color_scheme(conn: Connection, is_dark_panel: Arc<Mutex<bool>>) {
             continue;
         }
 
-        let next_dark = !matches!(extract_u32(&Value::from(value)), Some(2));
-        let mut guard = is_dark_panel.lock().unwrap_or_else(|e| e.into_inner());
-        if *guard != next_dark {
-            *guard = next_dark;
-            drop(guard);
-            tracing::debug!(is_dark_panel = next_dark, "tray icon color scheme updated");
+        let next_system_dark = matches!(extract_u32(&Value::from(value)), Some(1));
+        let changed = {
+            let mut state = appearance.lock().unwrap_or_else(|e| e.into_inner());
+            state.system_is_dark = next_system_dark;
+            state.recompute()
+        };
+        if let Some(use_light_icon) = changed {
+            tracing::debug!(
+                system_is_dark = next_system_dark,
+                use_light_icon,
+                "tray icon updated from portal color scheme"
+            );
             let _ = conn.emit_signal(
                 None::<&str>,
                 SNI_PATH,
@@ -423,17 +489,17 @@ fn run_tray(
     tx: Sender<TrayEvent>,
     conn_slot: Arc<Mutex<Option<Connection>>>,
     revision: Arc<AtomicU32>,
+    appearance: Arc<Mutex<AppearanceState>>,
 ) -> zbus::Result<()> {
     let service_name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
-    let dark_pixmap = decode_argb32_pixmap(tray_icon_png(true));
-    let light_pixmap = decode_argb32_pixmap(tray_icon_png(false));
-    let is_dark_panel = Arc::new(Mutex::new(true));
+    let white_paw_pixmap = decode_argb32_pixmap(tray_icon_png(true));
+    let dark_paw_pixmap = decode_argb32_pixmap(tray_icon_png(false));
 
     let sni = StatusNotifierItem {
         tx: tx.clone(),
-        is_dark_panel: is_dark_panel.clone(),
-        dark_pixmap,
-        light_pixmap,
+        appearance: appearance.clone(),
+        white_paw_pixmap,
+        dark_paw_pixmap,
     };
     let menu = DBusMenu { tx, revision };
 
@@ -443,17 +509,31 @@ fn run_tray(
         .serve_at(MENU_PATH, menu)?
         .build()?;
 
-    *conn_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(conn.clone());
+    let initial_system_dark = read_system_is_dark(&conn);
+    let initial_light_icon = {
+        let mut state = appearance.lock().unwrap_or_else(|e| e.into_inner());
+        state.system_is_dark = initial_system_dark;
+        state.use_light_icon = should_use_light_icon(
+            state.theme_mode,
+            state.tray_icon_mode,
+            initial_system_dark,
+        );
+        state.use_light_icon
+    };
 
-    let initial_dark = read_is_dark_panel(&conn);
-    *is_dark_panel.lock().unwrap_or_else(|e| e.into_inner()) = initial_dark;
+    *conn_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(conn.clone());
 
     let watcher = Proxy::new(&conn, WATCHER_SERVICE, WATCHER_PATH, WATCHER_IFACE)?;
     watcher.call::<_, _, ()>("RegisterStatusNotifierItem", &(service_name.as_str(),))?;
 
-    tracing::info!(service = %service_name, is_dark_panel = initial_dark, "Linux system tray registered");
+    tracing::info!(
+        service = %service_name,
+        system_is_dark = initial_system_dark,
+        use_light_icon = initial_light_icon,
+        "Linux system tray registered"
+    );
 
-    watch_color_scheme(conn.clone(), is_dark_panel);
+    watch_color_scheme(conn.clone(), appearance);
 
     // Keep the DBus connection alive even if portal theme watching is unavailable or stops.
     loop {
@@ -461,17 +541,27 @@ fn run_tray(
     }
 }
 
-pub(super) fn start(tx: Sender<TrayEvent>) -> Handle {
+pub(super) fn start(
+    tx: Sender<TrayEvent>,
+    theme_mode: ThemeMode,
+    tray_icon_mode: TrayIconMode,
+) -> Handle {
     let conn = Arc::new(Mutex::new(None));
     let revision = Arc::new(AtomicU32::new(1));
+    let appearance = Arc::new(Mutex::new(AppearanceState::new(
+        theme_mode,
+        tray_icon_mode,
+        false,
+    )));
     let handle = Handle {
         conn: conn.clone(),
         revision: revision.clone(),
+        appearance: appearance.clone(),
     };
     let _ = thread::Builder::new()
         .name("pastepaw-tray".into())
         .spawn(move || {
-            if let Err(err) = run_tray(tx, conn, revision) {
+            if let Err(err) = run_tray(tx, conn, revision, appearance) {
                 tracing::error!(error = %err, "failed to start Linux system tray");
             }
         });

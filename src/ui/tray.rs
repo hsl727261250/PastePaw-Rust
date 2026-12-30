@@ -13,6 +13,7 @@ mod windows;
 use async_channel::Receiver;
 
 use crate::ui::shared::icons;
+use crate::ui::shared::theme::{ResolvedTheme, ThemeMode, TrayIconMode};
 
 pub const APP_TOOLTIP: &str = "PastePaw";
 pub const VERSION_LABEL: &str = concat!("PastePaw v", env!("CARGO_PKG_VERSION"));
@@ -49,13 +50,33 @@ pub enum TrayEvent {
     Quit,
 }
 
-/// Choose the tray icon PNG matching the system panel/taskbar appearance.
-/// Falls back to the white paw icon (`tray_white.png`) when appearance is dark or unknown.
-pub(super) fn tray_icon_png(is_dark_panel: bool) -> &'static [u8] {
-    if is_dark_panel {
-        icons::TRAY_ICON_DARK_PNG
+/// Resolve whether the tray icon should render the white paw (`tray_white.png`).
+/// `FollowTheme` tracks the app's resolved appearance theme (matching GPUI's `WindowAppearance`).
+pub(super) fn should_use_light_icon(
+    theme_mode: ThemeMode,
+    tray_icon_mode: TrayIconMode,
+    system_is_dark: bool,
+) -> bool {
+    let resolved = match theme_mode {
+        ThemeMode::Light => ResolvedTheme::Light,
+        ThemeMode::Dark => ResolvedTheme::Dark,
+        ThemeMode::System => {
+            if system_is_dark {
+                ResolvedTheme::Dark
+            } else {
+                ResolvedTheme::Light
+            }
+        }
+    };
+    tray_icon_mode.use_light_icon(resolved)
+}
+
+/// Choose the tray icon PNG (`tray_white.png` when `use_light_icon` is `true`, else `tray.png`).
+pub(super) fn tray_icon_png(use_light_icon: bool) -> &'static [u8] {
+    if use_light_icon {
+        icons::TRAY_ICON_WHITE_PAW_PNG
     } else {
-        icons::TRAY_ICON_LIGHT_PNG
+        icons::TRAY_ICON_DARK_PAW_PNG
     }
 }
 
@@ -70,7 +91,7 @@ pub(super) fn event_for_menu_id(id: i32) -> Option<TrayEvent> {
     }
 }
 
-/// Control handle for refreshing the platform tray menu after runtime updates (e.g. locale changes).
+/// Control handle for refreshing the platform tray menu and icon after runtime updates.
 #[derive(Clone)]
 pub struct TrayHandle {
     #[cfg(target_os = "linux")]
@@ -88,20 +109,29 @@ impl TrayHandle {
         #[cfg(target_os = "windows")]
         self.inner.refresh_menu();
     }
+
+    /// Update the active theme and tray icon preferences and refresh the icon if it changed.
+    pub fn set_appearance(&self, theme_mode: ThemeMode, tray_icon_mode: TrayIconMode) {
+        #[cfg(target_os = "linux")]
+        self.inner.set_appearance(theme_mode, tray_icon_mode);
+
+        #[cfg(target_os = "windows")]
+        self.inner.set_appearance(theme_mode, tray_icon_mode);
+    }
 }
 
 /// Start the platform system tray on a dedicated background thread and return its event stream and handle.
-pub fn spawn() -> (Receiver<TrayEvent>, TrayHandle) {
+pub fn spawn(theme_mode: ThemeMode, tray_icon_mode: TrayIconMode) -> (Receiver<TrayEvent>, TrayHandle) {
     let (tx, rx) = async_channel::unbounded();
 
     #[cfg(target_os = "linux")]
     let handle = TrayHandle {
-        inner: linux::start(tx),
+        inner: linux::start(tx, theme_mode, tray_icon_mode),
     };
 
     #[cfg(target_os = "windows")]
     let handle = TrayHandle {
-        inner: windows::start(tx),
+        inner: windows::start(tx, theme_mode, tray_icon_mode),
     };
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -134,8 +164,31 @@ mod tests {
     }
 
     #[test]
-    fn dark_panel_uses_white_tray_icon() {
-        assert_eq!(tray_icon_png(true), icons::TRAY_ICON_DARK_PNG);
-        assert_eq!(tray_icon_png(false), icons::TRAY_ICON_LIGHT_PNG);
+    fn tray_icon_selection_respects_mode_and_resolved_theme() {
+        assert_eq!(tray_icon_png(true), icons::TRAY_ICON_WHITE_PAW_PNG);
+        assert_eq!(tray_icon_png(false), icons::TRAY_ICON_DARK_PAW_PNG);
+
+        assert!(should_use_light_icon(ThemeMode::Light, TrayIconMode::Light, false));
+        assert!(!should_use_light_icon(ThemeMode::Dark, TrayIconMode::Dark, true));
+        assert!(!should_use_light_icon(
+            ThemeMode::Light,
+            TrayIconMode::FollowTheme,
+            true
+        ));
+        assert!(should_use_light_icon(
+            ThemeMode::Dark,
+            TrayIconMode::FollowTheme,
+            false
+        ));
+        assert!(!should_use_light_icon(
+            ThemeMode::System,
+            TrayIconMode::FollowTheme,
+            false
+        ));
+        assert!(should_use_light_icon(
+            ThemeMode::System,
+            TrayIconMode::FollowTheme,
+            true
+        ));
     }
 }

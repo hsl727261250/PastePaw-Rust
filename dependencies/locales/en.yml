@@ -34,6 +34,12 @@ settings:
     light: "Light"
     dark: "Dark"
     system: "System"
+  tray_icon:
+    title: "Tray Icon"
+    description: "Choose the system tray icon style"
+    light: "Light"
+    dark: "Dark"
+    follow_theme: "Follow Theme"
   language:
     title: "Language"
     description: "Choose the display language"

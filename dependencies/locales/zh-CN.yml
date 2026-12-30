@@ -34,6 +34,12 @@ settings:
     light: "浅色"
     dark: "深色"
     system: "跟随系统"
+  tray_icon:
+    title: "系统托盘图标"
+    description: "选择系统托盘图标配色"
+    light: "浅色"
+    dark: "深色"
+    follow_theme: "跟随主题"
   language:
     title: "界面语言"
     description: "选择界面显示语言"

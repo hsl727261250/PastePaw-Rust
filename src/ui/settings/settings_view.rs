@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, ClipboardItem, Context, Entity, Focusable, FontWeight, Hsla, Image, ImageFormat,
-    SharedString, Window, div, prelude::*, px, rgb, svg,
+    SharedString, Subscription, Window, div, prelude::*, px, rgb, svg,
 };
 
 use crate::core::clipboard::{self, WriteOutcome};
@@ -13,36 +13,42 @@ use crate::ui::i18n::{self, AppLocale};
 use crate::ui::platform_info::{self, PlatformInfo};
 use crate::ui::settings::prompt_textarea::PromptTextarea;
 use crate::ui::shared::icons;
-use crate::ui::shared::theme::ThemeTokens;
+use crate::ui::shared::theme::{self, ThemeMode, ThemeTokens, TrayIconMode};
 use crate::ui::window_shell;
 
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(1);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ThemeChoice {
-    Light,
-    Dark,
-    System,
+fn theme_mode_id(mode: ThemeMode) -> &'static str {
+    match mode {
+        ThemeMode::Light => "settings-theme-light",
+        ThemeMode::Dark => "settings-theme-dark",
+        ThemeMode::System => "settings-theme-system",
+    }
 }
 
-impl ThemeChoice {
-    const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::System];
-
-    fn id(self) -> &'static str {
-        match self {
-            Self::Light => "settings-theme-light",
-            Self::Dark => "settings-theme-dark",
-            Self::System => "settings-theme-system",
-        }
+fn theme_mode_label(mode: ThemeMode) -> SharedString {
+    let s = i18n::strings();
+    match mode {
+        ThemeMode::Light => s.settings_theme_light.clone(),
+        ThemeMode::Dark => s.settings_theme_dark.clone(),
+        ThemeMode::System => s.settings_theme_system.clone(),
     }
+}
 
-    fn label(self) -> SharedString {
-        let s = i18n::strings();
-        match self {
-            Self::Light => s.settings_theme_light.clone(),
-            Self::Dark => s.settings_theme_dark.clone(),
-            Self::System => s.settings_theme_system.clone(),
-        }
+fn tray_icon_mode_id(mode: TrayIconMode) -> &'static str {
+    match mode {
+        TrayIconMode::Light => "settings-tray-icon-light",
+        TrayIconMode::Dark => "settings-tray-icon-dark",
+        TrayIconMode::FollowTheme => "settings-tray-icon-follow-theme",
+    }
+}
+
+fn tray_icon_mode_label(mode: TrayIconMode) -> SharedString {
+    let s = i18n::strings();
+    match mode {
+        TrayIconMode::Light => s.settings_tray_icon_light.clone(),
+        TrayIconMode::Dark => s.settings_tray_icon_dark.clone(),
+        TrayIconMode::FollowTheme => s.settings_tray_icon_follow_theme.clone(),
     }
 }
 
@@ -74,13 +80,14 @@ fn locale_option_id(locale: AppLocale) -> &'static str {
     }
 }
 
-pub type LocaleAppliedCallback = Arc<dyn Fn() + 'static>;
+pub type SettingsAppliedCallback = Arc<dyn Fn() + 'static>;
 
-/// Single-panel standalone Settings window (theme/AI remain UI-only preview state; language and hotkey are live).
+/// Single-panel standalone Settings window (AI remains UI-only preview state; theme, tray icon, language, and hotkey are live).
 pub struct SettingsView {
     app_icon: Arc<Image>,
     theme: ThemeTokens,
-    selected_theme: ThemeChoice,
+    selected_theme: ThemeMode,
+    selected_tray_icon: TrayIconMode,
     selected_language: AppLocale,
     ai_enabled: bool,
     api_key_visible: bool,
@@ -90,24 +97,26 @@ pub struct SettingsView {
     prompt_input: Entity<PromptTextarea>,
     hotkey_handle: HotkeyHandle,
     hotkey_status: HotkeyStatus,
-    on_locale_applied: LocaleAppliedCallback,
+    on_settings_applied: SettingsAppliedCallback,
     footer_feedback: Option<SharedString>,
     platform_info: &'static PlatformInfo,
     platform_copied: bool,
     platform_copy_generation: u64,
+    _appearance_subscription: Subscription,
 }
 
 impl SettingsView {
     pub fn new(
         hotkey_handle: HotkeyHandle,
-        on_locale_applied: LocaleAppliedCallback,
+        on_settings_applied: SettingsAppliedCallback,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let app_icon = Arc::new(Image::from_bytes(
             ImageFormat::Png,
             icons::APP_ICON_PNG.to_vec(),
         ));
-        let theme = ThemeTokens::default();
+        let theme = theme::tokens(window.appearance());
         let hotkey_status = hotkey_handle.status();
         hotkey_handle.refresh_status();
 
@@ -130,10 +139,16 @@ impl SettingsView {
         let prompt_placeholder = i18n::strings().settings_ai_prompt_placeholder.clone();
         let prompt_input = cx.new(|cx| PromptTextarea::new(prompt_placeholder, theme, cx));
 
+        let _appearance_subscription =
+            cx.observe_window_appearance(window, |this, window, cx| {
+                this.refresh_theme(window, cx);
+            });
+
         Self {
             app_icon,
             theme,
-            selected_theme: ThemeChoice::System,
+            selected_theme: theme::theme_mode(),
+            selected_tray_icon: theme::tray_icon_mode(),
             selected_language: i18n::current(),
             ai_enabled: false,
             api_key_visible: false,
@@ -143,12 +158,31 @@ impl SettingsView {
             prompt_input,
             hotkey_handle,
             hotkey_status,
-            on_locale_applied,
+            on_settings_applied,
             footer_feedback: None,
             platform_info: platform_info::current(),
             platform_copied: false,
             platform_copy_generation: 0,
+            _appearance_subscription,
         }
+    }
+
+    pub fn refresh_theme(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let next = theme::tokens(window.appearance());
+        self.theme = next;
+        self.endpoint_input.update(cx, |input, cx| {
+            input.set_theme(next, cx);
+        });
+        self.api_key_input.update(cx, |input, cx| {
+            input.set_theme(next, cx);
+        });
+        self.model_input.update(cx, |input, cx| {
+            input.set_theme(next, cx);
+        });
+        self.prompt_input.update(cx, |input, cx| {
+            input.set_theme(next, cx);
+        });
+        cx.notify();
     }
 
     pub fn set_hotkey_status(&mut self, status: HotkeyStatus, cx: &mut Context<Self>) {
@@ -305,9 +339,13 @@ impl SettingsView {
         let track_color = if enabled {
             self.theme.accent
         } else {
-            rgb(0xcbd5e1)
+            self.theme.switch_track_off
         };
-        let knob_color = rgb(0xffffff);
+        let knob_color = if enabled {
+            self.theme.text_on_accent
+        } else {
+            rgb(0xffffff)
+        };
 
         let mut track = div()
             .id("settings-ai-switch")
@@ -395,7 +433,7 @@ impl SettingsView {
         }
 
         let (status_color, status_text) = match self.hotkey_status {
-            HotkeyStatus::Bound => (rgb(0x16a34a), s.settings_hotkey_status_bound.clone()),
+            HotkeyStatus::Bound => (self.theme.success, s.settings_hotkey_status_bound.clone()),
             HotkeyStatus::Checking => (
                 self.theme.text_muted,
                 s.settings_hotkey_status_checking.clone(),
@@ -805,12 +843,14 @@ impl SettingsView {
             .bg(self.theme.accent)
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(0xffffff))
+            .text_color(self.theme.text_on_accent)
             .cursor_pointer()
             .hover(move |style| style.bg(accent.opacity(0.9)))
             .active(move |style| style.bg(accent.opacity(0.8)))
             .on_click(cx.listener(|view, _, window, cx| {
                 i18n::apply(view.selected_language);
+                theme::apply(view.selected_theme, view.selected_tray_icon);
+                view.refresh_theme(window, cx);
                 let s = i18n::strings();
                 window.set_window_title(s.settings_window_title.as_ref());
                 let prompt_placeholder = s.settings_ai_prompt_placeholder.clone();
@@ -818,7 +858,7 @@ impl SettingsView {
                     input.set_placeholder(prompt_placeholder, cx);
                 });
                 view.footer_feedback = Some(s.settings_footer_applied.clone());
-                (view.on_locale_applied)();
+                (view.on_settings_applied)();
                 cx.notify();
             }))
             .child(s.settings_footer_apply.clone());
@@ -838,7 +878,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x16a34a))
+                    .text_color(self.theme.success)
                     .child(status),
             )
             .child(
@@ -855,8 +895,10 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme_options: [(ThemeChoice, &'static str, SharedString); 3] =
-            ThemeChoice::ALL.map(|c| (c, c.id(), c.label()));
+        let theme_options: [(ThemeMode, &'static str, SharedString); 3] =
+            ThemeMode::ALL.map(|c| (c, theme_mode_id(c), theme_mode_label(c)));
+        let tray_icon_options: [(TrayIconMode, &'static str, SharedString); 3] =
+            TrayIconMode::ALL.map(|c| (c, tray_icon_mode_id(c), tray_icon_mode_label(c)));
         let lang_options: [(AppLocale, &'static str, SharedString); 2] = AppLocale::ALL
             .map(|c| (c, locale_option_id(c), SharedString::from(c.display_name())));
 
@@ -865,6 +907,16 @@ impl Render for SettingsView {
             self.selected_theme,
             |choice, view, cx| {
                 view.selected_theme = choice;
+                view.footer_feedback = None;
+                cx.notify();
+            },
+            cx,
+        );
+        let tray_icon_control = self.render_segmented_control(
+            &tray_icon_options,
+            self.selected_tray_icon,
+            |choice, view, cx| {
+                view.selected_tray_icon = choice;
                 view.footer_feedback = None;
                 cx.notify();
             },
@@ -890,6 +942,12 @@ impl Render for SettingsView {
                 s.settings_theme_title.clone(),
                 s.settings_theme_description.clone(),
                 theme_control,
+            ))
+            .child(self.render_divider())
+            .child(self.render_setting_row(
+                s.settings_tray_icon_title.clone(),
+                s.settings_tray_icon_description.clone(),
+                tray_icon_control,
             ))
             .child(self.render_divider())
             .child(self.render_setting_row(

@@ -90,6 +90,11 @@ pub struct LocalizedStrings {
     pub settings_theme_light: SharedString,
     pub settings_theme_dark: SharedString,
     pub settings_theme_system: SharedString,
+    pub settings_tray_icon_title: SharedString,
+    pub settings_tray_icon_description: SharedString,
+    pub settings_tray_icon_light: SharedString,
+    pub settings_tray_icon_dark: SharedString,
+    pub settings_tray_icon_follow_theme: SharedString,
     pub settings_language_title: SharedString,
     pub settings_language_description: SharedString,
     pub settings_hotkey_title: SharedString,
@@ -207,6 +212,11 @@ impl LocalizedStrings {
             settings_theme_light: load_shared(code, "settings.theme.light"),
             settings_theme_dark: load_shared(code, "settings.theme.dark"),
             settings_theme_system: load_shared(code, "settings.theme.system"),
+            settings_tray_icon_title: load_shared(code, "settings.tray_icon.title"),
+            settings_tray_icon_description: load_shared(code, "settings.tray_icon.description"),
+            settings_tray_icon_light: load_shared(code, "settings.tray_icon.light"),
+            settings_tray_icon_dark: load_shared(code, "settings.tray_icon.dark"),
+            settings_tray_icon_follow_theme: load_shared(code, "settings.tray_icon.follow_theme"),
             settings_language_title: load_shared(code, "settings.language.title"),
             settings_language_description: load_shared(code, "settings.language.description"),
             settings_hotkey_title: load_shared(code, "settings.hotkey.title"),
@@ -428,10 +438,9 @@ pub fn strings() -> &'static LocalizedStrings {
 pub fn apply(locale: AppLocale) {
     ACTIVE_LOCALE.store(locale as u8, Ordering::Release);
     rust_i18n::set_locale(locale.code());
-    let settings = AppSettings {
-        language: Some(locale.code().to_owned()),
-    };
-    if let Err(err) = settings.save_default() {
+    if let Err(err) = AppSettings::update_default(|settings| {
+        settings.language = Some(locale.code().to_owned());
+    }) {
         tracing::error!(
             locale = locale.code(),
             error = %err,

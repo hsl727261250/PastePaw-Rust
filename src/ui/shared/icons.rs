@@ -4,11 +4,11 @@
 /// App icon (`128x128.png`) shown in UI surfaces such as the Settings window.
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../../../dependencies/assets/icons/128x128.png");
 
-/// Dark paw tray icon (`tray.png`) for light system panels/taskbars.
-pub const TRAY_ICON_LIGHT_PNG: &[u8] = include_bytes!("../../../dependencies/assets/icons/tray.png");
+/// Dark paw tray icon (`tray.png`).
+pub const TRAY_ICON_DARK_PAW_PNG: &[u8] = include_bytes!("../../../dependencies/assets/icons/tray.png");
 
-/// White paw tray icon (`tray_white.png`) for dark system panels/taskbars.
-pub const TRAY_ICON_DARK_PNG: &[u8] = include_bytes!("../../../dependencies/assets/icons/tray_white.png");
+/// White paw tray icon (`tray_white.png`).
+pub const TRAY_ICON_WHITE_PAW_PNG: &[u8] = include_bytes!("../../../dependencies/assets/icons/tray_white.png");
 
 /// Geometric icon variants rendered in the colored clip card header bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

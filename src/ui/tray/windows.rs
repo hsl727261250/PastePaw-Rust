@@ -9,6 +9,8 @@
 
 use std::cell::RefCell;
 use std::ptr;
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use async_channel::Sender;
@@ -35,10 +37,12 @@ use super::{
     APP_TOOLTIP, MENU_ID_HISTORY, MENU_ID_QUIT, MENU_ID_SAVE_HISTORY, MENU_ID_SEPARATOR,
     MENU_ID_SETTINGS, MENU_ID_VERSION, TrayEvent, VERSION_LABEL, event_for_menu_id,
     menu_label_history, menu_label_quit, menu_label_save_history, menu_label_settings,
-    tray_icon_png,
+    should_use_light_icon, tray_icon_png,
 };
+use crate::ui::shared::theme::{ThemeMode, TrayIconMode};
 
 const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
+const WM_UPDATE_APPEARANCE: u32 = WM_APP + 2;
 const TRAY_ICON_ID: u32 = 1;
 const SINGLE_CLICK_TIMER_ID: usize = 1;
 const ICON_RESOURCE_VERSION: u32 = 0x0003_0000;
@@ -50,7 +54,8 @@ thread_local! {
 struct TrayState {
     tx: Sender<TrayEvent>,
     hicon: HICON,
-    is_dark: bool,
+    use_light_icon: bool,
+    appearance: Arc<Mutex<(ThemeMode, TrayIconMode)>>,
     pending_menu_anchor: Option<POINT>,
     taskbar_created_msg: u32,
 }
@@ -59,11 +64,11 @@ fn wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Read `SystemUsesLightTheme` from Windows personalization registry key.
-/// Falls back to `true` (dark taskbar / white paw icon) if unavailable.
-fn is_dark_taskbar() -> bool {
+/// Read `AppsUseLightTheme` from Windows personalization registry key.
+/// Matches GPUI's app appearance semantics; falls back to `false` (light) if unavailable.
+fn is_dark_app_theme() -> bool {
     let subkey = wide_null(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let value_name = wide_null("SystemUsesLightTheme");
+    let value_name = wide_null("AppsUseLightTheme");
     let mut data: u32 = 0;
     let mut size: u32 = std::mem::size_of::<u32>() as u32;
 
@@ -82,7 +87,7 @@ fn is_dark_taskbar() -> bool {
     if status == ERROR_SUCCESS {
         data == 0
     } else {
-        true
+        false
     }
 }
 
@@ -102,20 +107,26 @@ unsafe fn is_immersive_color_set(lparam: LPARAM) -> bool {
     unsafe { *ptr.add(TARGET.len()) == 0 }
 }
 
-unsafe fn update_tray_icon_theme(hwnd: HWND) {
-    let next_dark = is_dark_taskbar();
-    let (needs_update, old_hicon) = TRAY_STATE.with(|slot| {
+unsafe fn refresh_tray_icon(hwnd: HWND) {
+    let system_is_dark = is_dark_app_theme();
+    let (next_light_icon, needs_update, old_hicon) = TRAY_STATE.with(|slot| {
         let borrow = slot.borrow();
         let Some(state) = borrow.as_ref() else {
-            return (false, ptr::null_mut());
+            return (false, false, ptr::null_mut());
         };
-        (state.is_dark != next_dark, state.hicon)
+        let (theme_mode, tray_icon_mode) = *state.appearance.lock().unwrap_or_else(|e| e.into_inner());
+        let next_light_icon = should_use_light_icon(theme_mode, tray_icon_mode, system_is_dark);
+        (
+            next_light_icon,
+            state.use_light_icon != next_light_icon,
+            state.hicon,
+        )
     });
     if !needs_update {
         return;
     }
 
-    let new_hicon = unsafe { create_tray_icon(tray_icon_png(next_dark)) };
+    let new_hicon = unsafe { create_tray_icon(tray_icon_png(next_light_icon)) };
     if new_hicon.is_null() {
         return;
     }
@@ -138,10 +149,14 @@ unsafe fn update_tray_icon_theme(hwnd: HWND) {
     TRAY_STATE.with(|slot| {
         if let Some(state) = slot.borrow_mut().as_mut() {
             state.hicon = new_hicon;
-            state.is_dark = next_dark;
+            state.use_light_icon = next_light_icon;
         }
     });
-    tracing::debug!(is_dark = next_dark, "Windows tray icon theme updated");
+    tracing::debug!(
+        system_is_dark,
+        use_light_icon = next_light_icon,
+        "Windows tray icon appearance updated"
+    );
     if !old_hicon.is_null() {
         unsafe {
             DestroyIcon(old_hicon);
@@ -337,8 +352,14 @@ unsafe extern "system" fn wnd_proc(
         WM_SETTINGCHANGE => {
             if unsafe { is_immersive_color_set(lparam) } {
                 unsafe {
-                    update_tray_icon_theme(hwnd);
+                    refresh_tray_icon(hwnd);
                 }
+            }
+            0
+        }
+        WM_UPDATE_APPEARANCE => {
+            unsafe {
+                refresh_tray_icon(hwnd);
             }
             0
         }
@@ -392,7 +413,11 @@ unsafe extern "system" fn wnd_proc(
     }
 }
 
-fn run_tray(tx: Sender<TrayEvent>) {
+fn run_tray(
+    tx: Sender<TrayEvent>,
+    hwnd_slot: Arc<AtomicIsize>,
+    appearance: Arc<Mutex<(ThemeMode, TrayIconMode)>>,
+) {
     unsafe {
         let class_name = wide_null("PastePawTrayWindow");
         let hinstance = GetModuleHandleW(ptr::null());
@@ -424,40 +449,69 @@ fn run_tray(tx: Sender<TrayEvent>) {
             return;
         }
 
-        let is_dark = is_dark_taskbar();
-        let hicon = create_tray_icon(tray_icon_png(is_dark));
+        let system_is_dark = is_dark_app_theme();
+        let (theme_mode, tray_icon_mode) = *appearance.lock().unwrap_or_else(|e| e.into_inner());
+        let use_light_icon = should_use_light_icon(theme_mode, tray_icon_mode, system_is_dark);
+        let hicon = create_tray_icon(tray_icon_png(use_light_icon));
         let taskbar_created_msg = RegisterWindowMessageW(wide_null("TaskbarCreated").as_ptr());
         TRAY_STATE.with(|slot| {
             *slot.borrow_mut() = Some(TrayState {
                 tx,
                 hicon,
-                is_dark,
+                use_light_icon,
+                appearance,
                 pending_menu_anchor: None,
                 taskbar_created_msg,
             });
         });
 
+        hwnd_slot.store(hwnd as isize, Ordering::Release);
         add_tray_icon(hwnd, hicon);
-        tracing::info!(is_dark, "Windows system tray started");
+        refresh_tray_icon(hwnd);
+        tracing::info!(system_is_dark, use_light_icon, "Windows system tray started");
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        hwnd_slot.store(0, Ordering::Release);
     }
 }
 
 #[derive(Clone)]
-pub(super) struct Handle;
+pub(super) struct Handle {
+    hwnd: Arc<AtomicIsize>,
+    appearance: Arc<Mutex<(ThemeMode, TrayIconMode)>>,
+}
 
 impl Handle {
     pub(super) fn refresh_menu(&self) {}
+
+    pub(super) fn set_appearance(&self, theme_mode: ThemeMode, tray_icon_mode: TrayIconMode) {
+        *self.appearance.lock().unwrap_or_else(|e| e.into_inner()) = (theme_mode, tray_icon_mode);
+        let raw_hwnd = self.hwnd.load(Ordering::Acquire);
+        if raw_hwnd != 0 {
+            unsafe {
+                PostMessageW(raw_hwnd as HWND, WM_UPDATE_APPEARANCE, 0, 0);
+            }
+        }
+    }
 }
 
-pub(super) fn start(tx: Sender<TrayEvent>) -> Handle {
+pub(super) fn start(
+    tx: Sender<TrayEvent>,
+    theme_mode: ThemeMode,
+    tray_icon_mode: TrayIconMode,
+) -> Handle {
+    let hwnd = Arc::new(AtomicIsize::new(0));
+    let appearance = Arc::new(Mutex::new((theme_mode, tray_icon_mode)));
+    let handle = Handle {
+        hwnd: hwnd.clone(),
+        appearance: appearance.clone(),
+    };
     let _ = thread::Builder::new()
         .name("pastepaw-tray".into())
-        .spawn(move || run_tray(tx));
-    Handle
+        .spawn(move || run_tray(tx, hwnd, appearance));
+    handle
 }
