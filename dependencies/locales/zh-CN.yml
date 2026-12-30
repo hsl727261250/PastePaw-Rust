@@ -105,6 +105,7 @@ history:
     move_to: "移动到"
     ai_analyze: "AI 分析"
     delete: "删除"
+    clear: "清空"
     rename: "重命名"
     ai_explain: "解释"
     ai_translate: "翻译"

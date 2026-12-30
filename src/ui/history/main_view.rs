@@ -811,18 +811,22 @@ impl MainView {
 
     fn open_group_menu(
         &mut self,
-        group_id: GroupId,
+        target: PartitionTarget,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.clear_group_hint();
-        self.discard_active_inputs(true, window, cx);
+        if self.selected_partition != target {
+            self.switch_partition(target.clone(), window, cx);
+        } else {
+            self.clear_group_hint();
+            self.discard_active_inputs(true, window, cx);
+            self.focus_handle.focus(window, cx);
+        }
         self.menu = Some(ActiveMenu::Group(GroupContextMenuState {
-            group_id,
+            target,
             position,
         }));
-        self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
@@ -879,8 +883,8 @@ impl MainView {
                 }
             }
             ControlBarEvent::GroupClick(target) => self.switch_partition(target, window, cx),
-            ControlBarEvent::GroupContextMenu(group_id, position) => {
-                self.open_group_menu(group_id, position, window, cx);
+            ControlBarEvent::GroupContextMenu(target, position) => {
+                self.open_group_menu(target, position, window, cx);
             }
             ControlBarEvent::GroupDragStart(group_id) => {
                 self.discard_active_inputs(true, window, cx);
@@ -982,6 +986,10 @@ impl MainView {
                         _ => None,
                     };
                     if menu.open_submenu != next {
+                        if next == Some(ClipSubmenu::MoveTo) {
+                            menu.move_scroll_handle
+                                .set_offset(gpui::point(px(0.0), px(0.0)));
+                        }
                         menu.open_submenu = next;
                         cx.notify();
                     }
@@ -1073,25 +1081,53 @@ impl MainView {
                 };
                 match action {
                     GroupMenuAction::Rename => {
-                        self.open_rename_group(menu.group_id, window, cx);
+                        if let PartitionTarget::Group(group_id) = menu.target {
+                            self.open_rename_group(group_id, window, cx);
+                        }
+                    }
+                    GroupMenuAction::Clear => {
+                        self.clear_group_hint();
+                        match self
+                            .store
+                            .update(cx, |store, _| store.clear_partition(&menu.target))
+                        {
+                            Ok(removed) if removed > 0 => {
+                                if self.selected_partition == menu.target {
+                                    self.clip_list.clear_selection();
+                                    self.clip_list.reset_scroll();
+                                }
+                                self.refresh_from_store(None, cx);
+                            }
+                            Ok(_) => {}
+                            Err(err) => {
+                                tracing::error!(
+                                    partition = ?menu.target,
+                                    error = %err,
+                                    "failed to clear partition"
+                                );
+                            }
+                        }
+                        cx.notify();
                     }
                     GroupMenuAction::Delete => {
-                        self.clear_group_hint();
-                        self.store.update(cx, |store, _| {
-                            store.delete_group(&menu.group_id);
-                        });
-                        if self.selected_partition == PartitionTarget::Group(menu.group_id) {
-                            self.selected_partition = PartitionTarget::Default;
-                            self.search_mode = SearchMode::Closed;
-                            self.search_query.clear();
-                            self.search_input.update(cx, |input, cx| {
-                                input.clear(window, cx);
+                        if let PartitionTarget::Group(group_id) = menu.target {
+                            self.clear_group_hint();
+                            self.store.update(cx, |store, _| {
+                                store.delete_group(&group_id);
                             });
-                            self.clip_list.clear_selection();
-                            self.clip_list.reset_scroll();
+                            if self.selected_partition == PartitionTarget::Group(group_id) {
+                                self.selected_partition = PartitionTarget::Default;
+                                self.search_mode = SearchMode::Closed;
+                                self.search_query.clear();
+                                self.search_input.update(cx, |input, cx| {
+                                    input.clear(window, cx);
+                                });
+                                self.clip_list.clear_selection();
+                                self.clip_list.reset_scroll();
+                            }
+                            self.refresh_from_store(None, cx);
+                            cx.notify();
                         }
-                        self.refresh_from_store(None, cx);
-                        cx.notify();
                     }
                 }
             }

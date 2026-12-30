@@ -2,16 +2,17 @@ use std::sync::Arc;
 
 use gpui::{
     Anchor, AnyElement, App, Bounds, BoxShadow, ElementId, Hsla, MouseButton, Pixels, Point,
-    SharedString, Size, Window, anchored, deferred, div, point, prelude::*, px, size, svg,
+    ScrollHandle, SharedString, Size, Window, anchored, deferred, div, point, prelude::*, px,
+    size, svg,
 };
 
-use crate::core::{ClipId, ClipKind, GroupId};
+use crate::core::{ClipId, ClipKind, GroupId, PartitionTarget};
 use crate::ui::shared::icons;
 use crate::ui::shared::theme::ThemeTokens;
 
 pub const MENU_WIDTH: f32 = 152.0;
 pub const GROUP_MENU_WIDTH: f32 = 132.0;
-pub const MOVE_SUBMENU_WIDTH: f32 = 160.0;
+pub const MOVE_SUBMENU_WIDTH: f32 = 192.0;
 pub const SUBMENU_WIDTH: f32 = 128.0;
 pub const MENU_ITEM_HEIGHT: f32 = 30.0;
 pub const MENU_PADDING: f32 = 4.0;
@@ -19,14 +20,27 @@ pub const MENU_BORDER: f32 = 1.0;
 pub const WINDOW_MARGIN: f32 = 8.0;
 
 const MAIN_ITEM_COUNT: usize = 5;
-const GROUP_ITEM_COUNT: usize = 2;
+const DEFAULT_GROUP_ITEM_COUNT: usize = 1;
+const CUSTOM_GROUP_ITEM_COUNT: usize = 3;
 const MOVE_TO_INDEX: usize = 2;
 const AI_ANALYZE_INDEX: usize = 3;
 
+const SCROLLBAR_WIDTH: f32 = 4.0;
+const SCROLLBAR_GAP: f32 = 2.0;
+const SCROLLBAR_INSET: f32 = 2.0;
+const MIN_SCROLLBAR_THUMB_HEIGHT: f32 = 24.0;
+const MOVE_INDEX_WIDTH: f32 = 24.0;
+
 pub const MAIN_MENU_HEIGHT: f32 =
     MENU_PADDING * 2.0 + MENU_BORDER * 2.0 + MAIN_ITEM_COUNT as f32 * MENU_ITEM_HEIGHT;
-pub const GROUP_MENU_HEIGHT: f32 =
-    MENU_PADDING * 2.0 + MENU_BORDER * 2.0 + GROUP_ITEM_COUNT as f32 * MENU_ITEM_HEIGHT;
+
+pub fn group_menu_height(target: &PartitionTarget) -> f32 {
+    let item_count = match target {
+        PartitionTarget::Default => DEFAULT_GROUP_ITEM_COUNT,
+        PartitionTarget::Group(_) => CUSTOM_GROUP_ITEM_COUNT,
+    };
+    MENU_PADDING * 2.0 + MENU_BORDER * 2.0 + item_count as f32 * MENU_ITEM_HEIGHT
+}
 
 const MENU_PRIORITY: usize = 10;
 
@@ -93,10 +107,11 @@ pub enum MenuAction {
     Delete,
 }
 
-/// Actions emitted by the custom group pill context menu.
+/// Actions emitted by the partition pill context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupMenuAction {
     Rename,
+    Clear,
     Delete,
 }
 
@@ -108,6 +123,7 @@ pub struct ClipContextMenuState {
     pub clip_pinned: bool,
     pub position: Point<Pixels>,
     pub open_submenu: Option<ClipSubmenu>,
+    pub move_scroll_handle: ScrollHandle,
 }
 
 impl ClipContextMenuState {
@@ -123,14 +139,15 @@ impl ClipContextMenuState {
             clip_pinned,
             position,
             open_submenu: None,
+            move_scroll_handle: ScrollHandle::new(),
         }
     }
 }
 
-/// Open group pill context menu state owned by `MainView`.
+/// Open partition pill context menu state owned by `MainView`.
 #[derive(Debug, Clone)]
 pub struct GroupContextMenuState {
-    pub group_id: GroupId,
+    pub target: PartitionTarget,
     pub position: Point<Pixels>,
 }
 
@@ -162,6 +179,30 @@ fn max_submenu_height(viewport: Size<Pixels>) -> f32 {
 
 fn raw_submenu_height(item_count: usize) -> f32 {
     submenu_chrome_height() + item_count as f32 * MENU_ITEM_HEIGHT
+}
+
+fn format_move_group_index(index: usize) -> String {
+    format!("{:02}", index + 1)
+}
+
+fn compute_scrollbar_thumb(
+    viewport_height: f32,
+    content_height: f32,
+    scroll_y: f32,
+) -> Option<(f32, f32)> {
+    let max_scroll = content_height - viewport_height;
+    if viewport_height <= 0.0 || max_scroll <= 0.0 {
+        return None;
+    }
+    let track_height = (viewport_height - SCROLLBAR_INSET * 2.0).max(0.0);
+    if track_height <= 0.0 {
+        return None;
+    }
+    let min_thumb = MIN_SCROLLBAR_THUMB_HEIGHT.min(track_height);
+    let thumb_height = ((viewport_height / content_height) * track_height).clamp(min_thumb, track_height);
+    let ratio = (scroll_y / max_scroll).clamp(0.0, 1.0);
+    let thumb_top = SCROLLBAR_INSET + ratio * (track_height - thumb_height);
+    Some((thumb_top, thumb_height))
 }
 
 /// Compute clamped main menu and flipped/clamped submenu bounds within the panel viewport.
@@ -229,6 +270,7 @@ pub type GroupMenuEventCallback = Arc<dyn Fn(GroupMenuEvent, &mut Window, &mut A
 
 struct MenuItemSpec {
     id: ElementId,
+    prefix: Option<SharedString>,
     label: SharedString,
     enabled: bool,
     danger: bool,
@@ -298,6 +340,36 @@ fn render_menu_item(
         theme.text_primary.into()
     };
 
+    let label_el = div()
+        .min_w_0()
+        .flex_1()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .child(spec.label);
+    let content = if let Some(prefix) = spec.prefix {
+        div()
+            .flex()
+            .min_w_0()
+            .flex_1()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .w(px(MOVE_INDEX_WIDTH))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .child(prefix),
+            )
+            .child(label_el)
+            .into_any_element()
+    } else {
+        label_el.into_any_element()
+    };
+
     let mut row = div()
         .id(spec.id)
         .flex()
@@ -311,15 +383,7 @@ fn render_menu_item(
         .rounded_md()
         .text_size(px(13.0))
         .text_color(text_color)
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(spec.label),
-        );
+        .child(content);
 
     if spec.submenu_active {
         row = row.bg(hover_bg);
@@ -430,6 +494,7 @@ impl<'a> ClipContextMenu<'a> {
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "ctx-menu-copy".into(),
+                    prefix: None,
                     label: s.history_menu_copy.clone(),
                     enabled: true,
                     danger: false,
@@ -445,6 +510,7 @@ impl<'a> ClipContextMenu<'a> {
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "ctx-menu-pin".into(),
+                    prefix: None,
                     label: pin_label,
                     enabled: true,
                     danger: false,
@@ -460,6 +526,7 @@ impl<'a> ClipContextMenu<'a> {
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "ctx-menu-move-to".into(),
+                    prefix: None,
                     label: s.history_menu_move_to.clone(),
                     enabled: move_enabled,
                     danger: false,
@@ -481,6 +548,7 @@ impl<'a> ClipContextMenu<'a> {
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "ctx-menu-ai-analyze".into(),
+                    prefix: None,
                     label: s.history_menu_ai_analyze.clone(),
                     enabled: text_enabled,
                     danger: false,
@@ -502,6 +570,7 @@ impl<'a> ClipContextMenu<'a> {
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "ctx-menu-delete".into(),
+                    prefix: None,
                     label: s.history_menu_delete.clone(),
                     enabled: true,
                     danger: true,
@@ -535,11 +604,7 @@ impl<'a> ClipContextMenu<'a> {
                     .id("clip-context-move-scroll")
                     .flex()
                     .flex_col()
-                    .w_full();
-                if needs_scroll {
-                    submenu = submenu.h(layout.submenu_bounds.size.height);
-                    list = list.flex_1().min_h_0().overflow_y_scroll();
-                }
+                    .track_scroll(&self.state.move_scroll_handle);
 
                 for (idx, (group_id, name)) in self.move_groups.iter().enumerate() {
                     let on_action = self.on_event.clone();
@@ -547,6 +612,7 @@ impl<'a> ClipContextMenu<'a> {
                     list = list.child(render_menu_item(
                         MenuItemSpec {
                             id: ("ctx-menu-move-group", idx).into(),
+                            prefix: Some(format_move_group_index(idx).into()),
                             label: name.clone().into(),
                             enabled: true,
                             danger: false,
@@ -565,11 +631,54 @@ impl<'a> ClipContextMenu<'a> {
                     ));
                 }
 
+                let content = if needs_scroll {
+                    submenu = submenu.h(layout.submenu_bounds.size.height);
+                    list = list.flex_1().min_w_0().h_full().overflow_y_scroll();
+                    let inner_height =
+                        (f32::from(layout.submenu_bounds.size.height) - submenu_chrome_height())
+                            .max(0.0);
+                    let content_height = self.move_groups.len() as f32 * MENU_ITEM_HEIGHT;
+                    let scroll_y = -f32::from(self.state.move_scroll_handle.offset().y);
+                    let mut row = div()
+                        .flex()
+                        .flex_row()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .gap(px(SCROLLBAR_GAP))
+                        .child(list);
+                    if let Some((thumb_top, thumb_height)) =
+                        compute_scrollbar_thumb(inner_height, content_height, scroll_y)
+                    {
+                        let thumb_color = Hsla::from(self.theme.text_muted).opacity(0.45);
+                        row = row.child(
+                            div()
+                                .relative()
+                                .flex_shrink_0()
+                                .w(px(SCROLLBAR_WIDTH))
+                                .h_full()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(px(thumb_top))
+                                        .left_0()
+                                        .w_full()
+                                        .h(px(thumb_height))
+                                        .rounded_full()
+                                        .bg(thumb_color),
+                                ),
+                        );
+                    }
+                    row.into_any_element()
+                } else {
+                    list.w_full().into_any_element()
+                };
+
                 overlay = overlay.child(
                     anchored()
                         .anchor(Anchor::TopLeft)
                         .position(layout.submenu_bounds.origin)
-                        .child(submenu.child(list)),
+                        .child(submenu.child(content)),
                 );
             }
             Some(ClipSubmenu::AiAnalyze) => {
@@ -585,6 +694,7 @@ impl<'a> ClipContextMenu<'a> {
                     submenu = submenu.child(render_menu_item(
                         MenuItemSpec {
                             id: id.into(),
+                            prefix: None,
                             label: preset.label(),
                             enabled: true,
                             danger: false,
@@ -619,7 +729,7 @@ impl<'a> ClipContextMenu<'a> {
     }
 }
 
-/// Floating context menu for custom group pills (`Rename` / `Delete`).
+/// Floating context menu for partition pills (`Clear` on Default; `Rename` / `Clear` / `Delete` on custom groups).
 pub struct GroupContextMenu<'a> {
     pub state: &'a GroupContextMenuState,
     pub viewport: Size<Pixels>,
@@ -633,47 +743,89 @@ impl<'a> GroupContextMenu<'a> {
             self.state.position,
             self.viewport,
             GROUP_MENU_WIDTH,
-            GROUP_MENU_HEIGHT,
+            group_menu_height(&self.state.target),
         );
         let on_dismiss = self.on_event.clone();
         let backdrop = render_menu_backdrop("group-context-menu-backdrop", move |window, cx| {
             on_dismiss(GroupMenuEvent::Dismiss, window, cx);
         });
-        let on_rename = self.on_event.clone();
-        let on_delete = self.on_event;
 
         let s = crate::ui::i18n::strings();
-        let menu = render_menu_surface("group-context-menu", GROUP_MENU_WIDTH, self.theme)
-            .child(render_menu_item(
-                MenuItemSpec {
-                    id: "group-ctx-rename".into(),
-                    label: s.history_menu_rename.clone(),
-                    enabled: true,
-                    danger: false,
-                    has_submenu: false,
-                    submenu_active: false,
-                },
-                self.theme,
-                Some(move |window: &mut Window, cx: &mut App| {
-                    on_rename(GroupMenuEvent::Action(GroupMenuAction::Rename), window, cx)
-                }),
-                |_hovered, _window, _cx| {},
-            ))
-            .child(render_menu_item(
-                MenuItemSpec {
-                    id: "group-ctx-delete".into(),
-                    label: s.history_menu_delete.clone(),
-                    enabled: true,
-                    danger: true,
-                    has_submenu: false,
-                    submenu_active: false,
-                },
-                self.theme,
-                Some(move |window: &mut Window, cx: &mut App| {
-                    on_delete(GroupMenuEvent::Action(GroupMenuAction::Delete), window, cx)
-                }),
-                |_hovered, _window, _cx| {},
-            ));
+        let mut menu = render_menu_surface("group-context-menu", GROUP_MENU_WIDTH, self.theme);
+        let on_clear = self.on_event.clone();
+        match &self.state.target {
+            PartitionTarget::Default => {
+                menu = menu.child(render_menu_item(
+                    MenuItemSpec {
+                        id: "group-ctx-clear".into(),
+                        prefix: None,
+                        label: s.history_menu_clear.clone(),
+                        enabled: true,
+                        danger: false,
+                        has_submenu: false,
+                        submenu_active: false,
+                    },
+                    self.theme,
+                    Some(move |window: &mut Window, cx: &mut App| {
+                        on_clear(GroupMenuEvent::Action(GroupMenuAction::Clear), window, cx)
+                    }),
+                    |_hovered, _window, _cx| {},
+                ));
+            }
+            PartitionTarget::Group(_) => {
+                let on_rename = self.on_event.clone();
+                let on_delete = self.on_event;
+                menu = menu
+                    .child(render_menu_item(
+                        MenuItemSpec {
+                            id: "group-ctx-rename".into(),
+                            prefix: None,
+                            label: s.history_menu_rename.clone(),
+                            enabled: true,
+                            danger: false,
+                            has_submenu: false,
+                            submenu_active: false,
+                        },
+                        self.theme,
+                        Some(move |window: &mut Window, cx: &mut App| {
+                            on_rename(GroupMenuEvent::Action(GroupMenuAction::Rename), window, cx)
+                        }),
+                        |_hovered, _window, _cx| {},
+                    ))
+                    .child(render_menu_item(
+                        MenuItemSpec {
+                            id: "group-ctx-clear".into(),
+                            prefix: None,
+                            label: s.history_menu_clear.clone(),
+                            enabled: true,
+                            danger: false,
+                            has_submenu: false,
+                            submenu_active: false,
+                        },
+                        self.theme,
+                        Some(move |window: &mut Window, cx: &mut App| {
+                            on_clear(GroupMenuEvent::Action(GroupMenuAction::Clear), window, cx)
+                        }),
+                        |_hovered, _window, _cx| {},
+                    ))
+                    .child(render_menu_item(
+                        MenuItemSpec {
+                            id: "group-ctx-delete".into(),
+                            prefix: None,
+                            label: s.history_menu_delete.clone(),
+                            enabled: true,
+                            danger: true,
+                            has_submenu: false,
+                            submenu_active: false,
+                        },
+                        self.theme,
+                        Some(move |window: &mut Window, cx: &mut App| {
+                            on_delete(GroupMenuEvent::Action(GroupMenuAction::Delete), window, cx)
+                        }),
+                        |_hovered, _window, _cx| {},
+                    ));
+            }
+        }
 
         let overlay = div().absolute().inset_0().child(backdrop).child(
             anchored()
@@ -777,5 +929,42 @@ mod tests {
 
         assert_eq!(f32::from(layout.main_bounds.left()), WINDOW_MARGIN);
         assert_eq!(f32::from(layout.main_bounds.top()), WINDOW_MARGIN);
+    }
+
+    #[test]
+    fn move_group_indices_are_zero_padded_from_01() {
+        assert_eq!(format_move_group_index(0), "01");
+        assert_eq!(format_move_group_index(8), "09");
+        assert_eq!(format_move_group_index(9), "10");
+        assert_eq!(format_move_group_index(99), "100");
+    }
+
+    #[test]
+    fn scrollbar_thumb_tracks_clamped_scroll_position_only_when_overflowing() {
+        assert_eq!(compute_scrollbar_thumb(200.0, 150.0, 0.0), None);
+        assert_eq!(compute_scrollbar_thumb(200.0, 200.0, 0.0), None);
+
+        let (top_start, thumb_h) = compute_scrollbar_thumb(200.0, 400.0, -20.0).unwrap();
+        assert_eq!(top_start, SCROLLBAR_INSET);
+        assert!((thumb_h - 98.0).abs() < 0.01);
+
+        let (top_end, thumb_h_end) = compute_scrollbar_thumb(200.0, 400.0, 999.0).unwrap();
+        assert_eq!(thumb_h_end, thumb_h);
+        assert!((top_end + thumb_h_end - (200.0 - SCROLLBAR_INSET)).abs() < 0.01);
+
+        let (_, min_clamped) = compute_scrollbar_thumb(100.0, 3000.0, 0.0).unwrap();
+        assert_eq!(min_clamped, MIN_SCROLLBAR_THUMB_HEIGHT);
+    }
+
+    #[test]
+    fn group_menu_height_matches_default_and_custom_item_counts() {
+        assert_eq!(
+            group_menu_height(&PartitionTarget::Default),
+            submenu_chrome_height() + MENU_ITEM_HEIGHT
+        );
+        assert_eq!(
+            group_menu_height(&PartitionTarget::Group(GroupId("g1".into()))),
+            submenu_chrome_height() + 3.0 * MENU_ITEM_HEIGHT
+        );
     }
 }

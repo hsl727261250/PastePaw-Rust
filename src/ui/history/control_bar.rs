@@ -95,7 +95,7 @@ pub enum ControlBarEvent {
     SearchClick,
     SearchInputClear,
     GroupClick(PartitionTarget),
-    GroupContextMenu(GroupId, Point<Pixels>),
+    GroupContextMenu(PartitionTarget, Point<Pixels>),
     GroupDragStart(GroupId),
     GroupDrop { dragged: GroupId, to_index: usize },
     AddGroupClick,
@@ -588,18 +588,16 @@ impl<'a> ControlBar<'a> {
                 );
             }
 
-            if let PartitionTarget::Group(group_id) = &pill.target {
-                let on_context_menu = self.on_event.clone();
-                let ctx_group_id = group_id.clone();
-                slot = slot.on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                    cx.stop_propagation();
-                    on_context_menu(
-                        ControlBarEvent::GroupContextMenu(ctx_group_id.clone(), event.position),
-                        window,
-                        cx,
-                    );
-                });
-            }
+            let on_context_menu = self.on_event.clone();
+            let ctx_target = pill.target.clone();
+            slot = slot.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                on_context_menu(
+                    ControlBarEvent::GroupContextMenu(ctx_target.clone(), event.position),
+                    window,
+                    cx,
+                );
+            });
 
             pills = pills.child(slot.child(pill_frame));
         }

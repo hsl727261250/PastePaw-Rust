@@ -105,6 +105,7 @@ history:
     move_to: "Move to"
     ai_analyze: "AI Analyze"
     delete: "Delete"
+    clear: "Clear"
     rename: "Rename"
     ai_explain: "Explain"
     ai_translate: "Translate"

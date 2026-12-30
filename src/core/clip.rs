@@ -274,6 +274,19 @@ impl ClipList {
         Some(removed)
     }
 
+    /// Removes all clips (including pinned clips) and returns any removed image hashes.
+    /// Leaves `dirty` unchanged when the list is already empty.
+    pub fn clear(&mut self) -> Vec<ContentHash> {
+        if self.clips.is_empty() {
+            return Vec::new();
+        }
+        let images = self.image_hashes();
+        self.clips.clear();
+        self.search_index = SearchIndex::new();
+        self.dirty = true;
+        images
+    }
+
     /// Updates `pinned` (and `pinned_at`) on the target clip. Returns `None` if not found, or
     /// `Some(evicted_image_hashes)` if found (unpinning may trigger eviction when capped).
     pub fn set_pinned(

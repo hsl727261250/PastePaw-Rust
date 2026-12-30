@@ -302,6 +302,38 @@ impl HistoryStore {
         Ok(true)
     }
 
+    /// Removes all clips (including pinned clips) from the target partition and queues
+    /// any removed image hashes for orphan cleanup on `save()`. Empty partitions are a no-op
+    /// and leave `dirty` unchanged.
+    pub fn clear_partition(&mut self, target: &PartitionTarget) -> io::Result<usize> {
+        let (removed, images) = match target {
+            PartitionTarget::Default => {
+                let count = self.default.len();
+                (count, self.default.clear())
+            }
+            PartitionTarget::Group(group_id) => {
+                self.ensure_group_loaded(group_id)?;
+                let list = self
+                    .find_group_mut(group_id)?
+                    .clips_mut()
+                    .expect("group was just loaded");
+                let count = list.len();
+                (count, list.clear())
+            }
+        };
+
+        if removed == 0 {
+            return Ok(0);
+        }
+        self.pending_removed_images.extend(images);
+        tracing::info!(
+            partition = ?target,
+            removed,
+            "cleared partition clips"
+        );
+        Ok(removed)
+    }
+
     /// Creates a new user `Group` in memory (persisted on next `save()`).
     pub fn create_group(
         &mut self,
@@ -1117,5 +1149,106 @@ mod tests {
         assert!(!after.iter().any(|c| c.content == "disk-0"));
         assert!(!after.iter().any(|c| c.content == "disk-5"));
         assert!(after.iter().any(|c| c.content == "disk-6"));
+    }
+
+    #[test]
+    fn clear_partition_removes_pinned_clips_respects_empty_noop_and_cleans_orphan_images() {
+        let tmp = TempHistoryDir::new();
+        let shared_png = b"\x89PNG\r\n\x1a\nshared-image";
+        let shared_hash = ContentHash::from_bytes(shared_png);
+        let group_only_png = b"\x89PNG\r\n\x1a\ngroup-only-image";
+        let group_only_hash = ContentHash::from_bytes(group_only_png);
+        let group_id;
+        let empty_group_id;
+
+        {
+            let mut store = HistoryStore::open(tmp.paths()).unwrap();
+            let text_id = store.add_text("pinned".into(), "Code".into(), TimestampMs(10));
+            assert!(
+                store
+                    .set_pinned(&PartitionTarget::Default, &text_id, true, TimestampMs(20))
+                    .unwrap()
+            );
+            store
+                .add_image(shared_png, "Chrome".into(), TimestampMs(30))
+                .unwrap();
+
+            group_id = store
+                .create_group("Work".into(), 0x336699, TimestampMs(40))
+                .unwrap();
+            empty_group_id = store
+                .create_group("Empty".into(), 0x6699cc, TimestampMs(41))
+                .unwrap();
+            let g_target = PartitionTarget::Group(group_id.clone());
+
+            let g_text = store.add_text("group-pinned".into(), "Notes".into(), TimestampMs(42));
+            store
+                .move_clip(&PartitionTarget::Default, &g_target, &g_text, TimestampMs(43))
+                .unwrap();
+            assert!(
+                store
+                    .set_pinned(&g_target, &g_text, true, TimestampMs(44))
+                    .unwrap()
+            );
+            let g_shared = store
+                .add_image(shared_png, "Chrome".into(), TimestampMs(45))
+                .unwrap();
+            store
+                .move_clip(&PartitionTarget::Default, &g_target, &g_shared, TimestampMs(46))
+                .unwrap();
+            let g_only = store
+                .add_image(group_only_png, "Snipaste".into(), TimestampMs(47))
+                .unwrap();
+            store
+                .move_clip(&PartitionTarget::Default, &g_target, &g_only, TimestampMs(48))
+                .unwrap();
+            // Re-copy shared_png into Default after moving the previous copy into Work.
+            store
+                .add_image(shared_png, "Chrome".into(), TimestampMs(49))
+                .unwrap();
+
+            store.save().unwrap();
+            assert!(!store.is_dirty());
+
+            // Clearing Default removes all clips including pinned ones and queues image cleanup.
+            assert_eq!(store.clear_partition(&PartitionTarget::Default).unwrap(), 2);
+            assert!(store.default_clips().is_empty());
+            assert!(store.is_dirty());
+            let r1 = store.save().unwrap();
+            assert!(r1.default_saved);
+            assert_eq!(r1.images_deleted, 0);
+            assert!(tmp.paths().image_file(&shared_hash).exists());
+
+            // Clearing an already-empty partition is a no-op and does not dirty the store.
+            assert_eq!(store.clear_partition(&PartitionTarget::Default).unwrap(), 0);
+            assert_eq!(
+                store
+                    .clear_partition(&PartitionTarget::Group(empty_group_id.clone()))
+                    .unwrap(),
+                0
+            );
+            assert!(!store.is_dirty());
+        }
+
+        // Reopen with Work unloaded; clearing it lazily loads, removes pinned+images, preserves meta,
+        // and deletes both now-orphaned PNGs on save().
+        let mut reopened = HistoryStore::open(tmp.paths()).unwrap();
+        assert!(!reopened.groups()[0].is_loaded());
+        assert_eq!(
+            reopened
+                .clear_partition(&PartitionTarget::Group(group_id.clone()))
+                .unwrap(),
+            3
+        );
+        assert!(reopened.groups()[0].is_loaded());
+        assert_eq!(reopened.groups()[0].meta.name, "Work");
+        assert!(reopened.groups()[0].clips().unwrap().is_empty());
+        assert!(reopened.is_dirty());
+        let r2 = reopened.save().unwrap();
+        assert_eq!(r2.groups_saved, 1);
+        assert_eq!(r2.images_deleted, 2);
+        assert!(!tmp.paths().image_file(&shared_hash).exists());
+        assert!(!tmp.paths().image_file(&group_only_hash).exists());
+        assert_eq!(reopened.groups().len(), 2);
     }
 }
