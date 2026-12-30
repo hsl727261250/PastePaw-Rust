@@ -3,10 +3,12 @@
     windows_subsystem = "windows"
 )]
 
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use gpui::{App, QuitMode, WindowHandle, prelude::*};
 use gpui_platform::application;
+use tracing_subscriber::EnvFilter;
 
 use pastepaw_rust::core::clipboard::{self, ClipboardEvent, ClipboardPayload};
 use pastepaw_rust::core::HistoryStore;
@@ -26,18 +28,47 @@ enum ShellEvent {
     Quit,
 }
 
+fn init_tracing() {
+    let default_filter = if cfg!(debug_assertions) {
+        "warn,pastepaw_rust=debug"
+    } else {
+        "warn,pastepaw_rust=info"
+    };
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new(default_filter));
+
+    tracing_subscriber::fmt()
+        .compact()
+        .with_env_filter(filter)
+        .with_writer(std::io::stdout)
+        .with_ansi(std::io::stdout().is_terminal())
+        .init();
+}
+
 fn main() -> ExitCode {
+    init_tracing();
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        profile = if cfg!(debug_assertions) { "debug" } else { "release" },
+        "starting pastepaw-rust"
+    );
+
     let _instance_guard = match single_instance::acquire() {
-        AcquireResult::Acquired(guard) => guard,
+        AcquireResult::Acquired(guard) => {
+            tracing::info!("single-instance lock acquired");
+            guard
+        }
         AcquireResult::AlreadyRunning => {
             let notice = single_instance::already_running_notice();
-            eprintln!("pastepaw-rust: {}. {}", notice.heading, notice.message);
+            tracing::warn!(heading = notice.heading, message = notice.message, "another instance is already running");
             single_instance::show_notice(notice);
             return ExitCode::SUCCESS;
         }
         AcquireResult::Failed(err) => {
             let notice = single_instance::lock_failed_notice(&err);
-            eprintln!("pastepaw-rust: {} ({err})", notice.heading);
+            tracing::error!(heading = notice.heading, error = %err, "single-instance lock failed");
             single_instance::show_notice(notice);
             return ExitCode::FAILURE;
         }
@@ -45,16 +76,17 @@ fn main() -> ExitCode {
 
     if let Err(err) = clipboard::check_platform_ready() {
         let notice = single_instance::shell_helper_unavailable_notice(&err);
-        eprintln!("pastepaw-rust: {} ({err})", notice.heading);
+        tracing::error!(heading = notice.heading, error = %err, "platform readiness check failed");
         single_instance::show_notice(notice);
         return ExitCode::FAILURE;
     }
+    tracing::info!("platform readiness check passed");
 
     let history_store = match HistoryStore::open_default() {
         Ok(store) => store,
         Err(err) => {
             let notice = single_instance::history_load_failed_notice(&err.to_string());
-            eprintln!("pastepaw-rust: {} ({err})", notice.heading);
+            tracing::error!(heading = notice.heading, error = %err, "failed to open history store");
             single_instance::show_notice(notice);
             return ExitCode::FAILURE;
         }
@@ -146,28 +178,31 @@ fn main() -> ExitCode {
                                             cx.activate(true);
                                         });
                                         history_window = Some(handle);
+                                        tracing::info!("history panel opened");
                                     }
                                     Err(err) => {
-                                        eprintln!("pastepaw-rust: failed to open history panel: {err:#}");
+                                        tracing::error!(error = %format!("{err:#}"), "failed to open history panel");
                                     }
                                 }
+                            } else {
+                                tracing::info!("history panel closed");
                             }
                         }
                         ShellEvent::SaveHistory => {
                             let result = history_store.update(cx, |store, _| store.save());
                             match result {
                                 Ok(report) => {
-                                    eprintln!(
-                                        "pastepaw-rust: saved history (default={}, folders_saved={}, folders_deleted={}, meta={}, images_deleted={})",
-                                        report.default_saved,
-                                        report.folders_saved,
-                                        report.folders_deleted,
-                                        report.folders_meta_saved,
-                                        report.images_deleted
+                                    tracing::info!(
+                                        default_saved = report.default_saved,
+                                        folders_saved = report.folders_saved,
+                                        folders_deleted = report.folders_deleted,
+                                        folders_meta_saved = report.folders_meta_saved,
+                                        images_deleted = report.images_deleted,
+                                        "saved history"
                                     );
                                 }
                                 Err(err) => {
-                                    eprintln!("pastepaw-rust: failed to save history: {err}");
+                                    tracing::error!(error = %err, "failed to save history");
                                 }
                             }
                         }
@@ -190,32 +225,65 @@ fn main() -> ExitCode {
                                     Ok(handle) => {
                                         cx.update(|cx| cx.activate(true));
                                         settings_window = Some(handle);
+                                        tracing::info!("settings window opened");
                                     }
                                     Err(err) => {
-                                        eprintln!("pastepaw-rust: failed to open settings window: {err:#}");
+                                        tracing::error!(error = %format!("{err:#}"), "failed to open settings window");
                                     }
                                 }
+                            } else {
+                                tracing::info!("settings window focused");
                             }
                         }
                         ShellEvent::RepairHotkey => {
+                            tracing::info!("repair hotkey requested");
                             hotkey_handle.repair();
                         }
                         ShellEvent::ClipboardCaptured(event) => {
                             history_store.update(cx, |store, cx| match event.payload {
                                 ClipboardPayload::Text(content) => {
-                                    store.add_text(content, event.source_app, event.created_at);
+                                    let bytes = content.len();
+                                    let chars = content.chars().count();
+                                    let source_app = event.source_app;
+                                    let clip_id = store.add_text(
+                                        content,
+                                        source_app.clone(),
+                                        event.created_at,
+                                    );
+                                    tracing::info!(
+                                        clip_id = %clip_id.0,
+                                        kind = "text",
+                                        bytes,
+                                        chars,
+                                        source_app = %source_app,
+                                        "clipboard clip captured"
+                                    );
                                     cx.notify();
                                 }
                                 ClipboardPayload::ImagePng(png_bytes) => {
+                                    let bytes = png_bytes.len();
+                                    let source_app = event.source_app;
                                     match store.add_image(
                                         &png_bytes,
-                                        event.source_app,
+                                        source_app.clone(),
                                         event.created_at,
                                     ) {
-                                        Ok(_) => cx.notify(),
+                                        Ok(clip_id) => {
+                                            tracing::info!(
+                                                clip_id = %clip_id.0,
+                                                kind = "image",
+                                                bytes,
+                                                source_app = %source_app,
+                                                "clipboard clip captured"
+                                            );
+                                            cx.notify();
+                                        }
                                         Err(err) => {
-                                            eprintln!(
-                                                "pastepaw-rust: failed to persist captured clipboard image: {err}"
+                                            tracing::error!(
+                                                bytes,
+                                                source_app = %source_app,
+                                                error = %err,
+                                                "failed to persist captured clipboard image"
                                             );
                                         }
                                     }
@@ -223,6 +291,7 @@ fn main() -> ExitCode {
                             });
                         }
                         ShellEvent::Quit => {
+                            tracing::info!("quit requested");
                             hotkey_handle.release();
                             cx.update(|cx| cx.quit());
                             break;
@@ -233,5 +302,6 @@ fn main() -> ExitCode {
             .detach();
         });
 
+    tracing::info!("pastepaw-rust exited");
     ExitCode::SUCCESS
 }

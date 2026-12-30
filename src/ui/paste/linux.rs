@@ -26,7 +26,7 @@ fn session_connection() -> Option<Connection> {
             Some(conn)
         }
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to connect to session D-Bus for paste: {err}");
+            tracing::error!(error = %err, "failed to connect to session D-Bus for paste");
             None
         }
     }
@@ -39,6 +39,7 @@ pub(super) fn send_paste() {
             let Some(conn) = session_connection() else {
                 return;
             };
+            tracing::info!(mode = PASTE_MODE_AUTO, delay_ms = PASTE_DELAY_MS, "sending paste via ShellHelper.Input");
             if let Err(err) = conn.call_method(
                 Some(BUS_NAME),
                 OBJECT_PATH,
@@ -46,7 +47,7 @@ pub(super) fn send_paste() {
                 "SendPaste",
                 &(PASTE_MODE_AUTO, PASTE_DELAY_MS),
             ) {
-                eprintln!("pastepaw-rust: Input.SendPaste failed: {err}");
+                tracing::error!(error = %err, "Input.SendPaste failed");
             }
         });
 }

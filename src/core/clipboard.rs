@@ -113,10 +113,10 @@ pub fn write_text(text: &str) -> WriteOutcome {
 /// Write PNG image bytes via the OS clipboard helper when Linux owns clipboard I/O.
 pub fn write_image_png(bytes: &[u8]) -> WriteOutcome {
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
-        eprintln!(
-            "pastepaw-rust: refusing to write invalid PNG payload ({} bytes, limit {})",
-            bytes.len(),
-            MAX_IMAGE_BYTES
+        tracing::warn!(
+            bytes = bytes.len(),
+            limit = MAX_IMAGE_BYTES,
+            "refusing to write invalid PNG payload"
         );
         return WriteOutcome::Handled(false);
     }
@@ -224,13 +224,14 @@ pub(super) fn consume_self_write(hash: &ContentHash) -> bool {
 #[cfg(any(target_os = "linux", target_os = "windows", test))]
 pub(super) fn filter_text(raw: String) -> Option<String> {
     if raw.trim().is_empty() {
+        tracing::debug!(bytes = raw.len(), "skipping whitespace-only clipboard text");
         return None;
     }
     if raw.len() > MAX_TEXT_BYTES {
-        eprintln!(
-            "pastepaw-rust: skipping clipboard text ({} bytes exceeds {} byte limit)",
-            raw.len(),
-            MAX_TEXT_BYTES
+        tracing::warn!(
+            bytes = raw.len(),
+            limit = MAX_TEXT_BYTES,
+            "skipping oversized clipboard text"
         );
         return None;
     }
@@ -258,10 +259,10 @@ pub(super) fn validate_image_png(bytes: Vec<u8>) -> Option<Vec<u8>> {
         return None;
     }
     if bytes.len() > MAX_IMAGE_BYTES {
-        eprintln!(
-            "pastepaw-rust: skipping clipboard image ({} bytes exceeds {} byte limit)",
-            bytes.len(),
-            MAX_IMAGE_BYTES
+        tracing::warn!(
+            bytes = bytes.len(),
+            limit = MAX_IMAGE_BYTES,
+            "skipping oversized clipboard image"
         );
         return None;
     }
@@ -373,7 +374,7 @@ pub(super) fn decode_dib_to_png(dib: &[u8]) -> Option<Vec<u8>> {
 
     let pixel_count = width.checked_mul(height)?;
     if pixel_count.checked_mul(4)? > MAX_RGBA_BYTES {
-        eprintln!("pastepaw-rust: skipping oversized DIB image ({width}x{height})");
+        tracing::warn!(width, height, "skipping oversized DIB image");
         return None;
     }
 

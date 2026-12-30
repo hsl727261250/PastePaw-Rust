@@ -16,9 +16,19 @@ const SCAN_CHUNK_SIZE: usize = 64 * 1024;
 pub fn write_image(paths: &HistoryPaths, hash: &ContentHash, png_bytes: &[u8]) -> io::Result<PathBuf> {
     let target = paths.image_file(hash);
     if target.exists() {
+        tracing::debug!(
+            hash = hash.0.get(..8).unwrap_or(&hash.0),
+            bytes = png_bytes.len(),
+            "image file already exists, skipping write"
+        );
         return Ok(target);
     }
     atomic_write(&target, |writer| writer.write_all(png_bytes))?;
+    tracing::debug!(
+        hash = hash.0.get(..8).unwrap_or(&hash.0),
+        bytes = png_bytes.len(),
+        "wrote image file"
+    );
     Ok(target)
 }
 
@@ -27,6 +37,10 @@ pub fn read_image(paths: &HistoryPaths, rel_path: &str) -> io::Result<Vec<u8>> {
 }
 
 pub fn delete_image_if_exists(paths: &HistoryPaths, hash: &ContentHash) -> io::Result<()> {
+    tracing::debug!(
+        hash = hash.0.get(..8).unwrap_or(&hash.0),
+        "removing orphan image file if present"
+    );
     remove_file_if_exists(&paths.image_file(hash))
 }
 

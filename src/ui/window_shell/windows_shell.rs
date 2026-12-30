@@ -41,6 +41,7 @@ pub(super) fn capture_previous_focus() {
     }
     if pid != std::process::id() {
         PREVIOUS_FOREGROUND_HWND.store(hwnd as isize, Ordering::Release);
+        tracing::debug!(hwnd = hwnd as usize, pid, "captured previous foreground window");
     }
 }
 
@@ -54,6 +55,7 @@ pub(super) fn restore_focus() {
     unsafe {
         if IsWindow(hwnd) != 0 {
             SetForegroundWindow(hwnd);
+            tracing::debug!(hwnd = raw as usize, "restored foreground focus");
         }
     }
 }

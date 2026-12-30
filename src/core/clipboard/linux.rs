@@ -57,7 +57,7 @@ fn cached_connection(
             Some(conn)
         }
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to connect to session D-Bus for clipboard: {err}");
+            tracing::error!(error = %err, "failed to connect to session D-Bus for clipboard");
             None
         }
     }
@@ -118,6 +118,7 @@ pub(super) fn check_protocol_version() -> Result<(), String> {
         ));
     }
 
+    tracing::debug!(version, "verified ShellHelper ProtocolVersion");
     Ok(())
 }
 
@@ -132,9 +133,18 @@ fn set_content(conn: &Connection, mime: &str, data: &[u8]) -> bool {
         "SetContent",
         &(mime, data, options),
     ) {
-        Ok(reply) => reply.body().deserialize::<u64>().is_ok(),
+        Ok(reply) => match reply.body().deserialize::<u64>() {
+            Ok(seq) => {
+                tracing::debug!(seq, mime, bytes = data.len(), "Clipboard.SetContent succeeded");
+                true
+            }
+            Err(err) => {
+                tracing::error!(mime, error = %err, "failed to decode Clipboard.SetContent reply");
+                false
+            }
+        },
         Err(err) => {
-            eprintln!("pastepaw-rust: Clipboard.SetContent({mime}) failed: {err}");
+            tracing::error!(mime, bytes = data.len(), error = %err, "Clipboard.SetContent failed");
             false
         }
     }
@@ -164,17 +174,22 @@ fn read_selection_bytes(conn: &Connection, seq: u64, mime: &str) -> Option<Vec<u
     ) {
         Ok(reply) => reply,
         Err(err) => {
-            if !is_stale_or_missing_mime(&err) {
-                eprintln!("pastepaw-rust: Clipboard.Read({seq}, {mime}) failed: {err}");
+            if is_stale_or_missing_mime(&err) {
+                tracing::debug!(seq, mime, error = %err, "Clipboard.Read skipped stale or missing mime");
+            } else {
+                tracing::error!(seq, mime, error = %err, "Clipboard.Read failed");
             }
             return None;
         }
     };
 
     match reply.body().deserialize::<Vec<u8>>() {
-        Ok(bytes) => Some(bytes),
+        Ok(bytes) => {
+            tracing::debug!(seq, mime, bytes = bytes.len(), "Clipboard.Read succeeded");
+            Some(bytes)
+        }
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to decode Clipboard.Read reply: {err}");
+            tracing::error!(seq, mime, error = %err, "failed to decode Clipboard.Read reply");
             None
         }
     }
@@ -191,7 +206,7 @@ pub(super) fn read_text() -> Option<String> {
     ) {
         Ok(reply) => reply,
         Err(err) => {
-            eprintln!("pastepaw-rust: Clipboard.GetCurrent failed: {err}");
+            tracing::error!(error = %err, "Clipboard.GetCurrent failed");
             return None;
         }
     };
@@ -200,22 +215,30 @@ pub(super) fn read_text() -> Option<String> {
         match reply.body().deserialize() {
             Ok(meta) => meta,
             Err(err) => {
-                eprintln!("pastepaw-rust: failed to decode Clipboard.GetCurrent reply: {err}");
+                tracing::error!(error = %err, "failed to decode Clipboard.GetCurrent reply");
                 return None;
             }
         };
     if seq == 0 {
+        tracing::debug!("Clipboard.GetCurrent returned empty selection");
         return None;
     }
 
     let mime = select_text_read_mime(&mime_types)?;
     let bytes = read_selection_bytes(&conn, seq, mime)?;
     let raw = String::from_utf8(bytes).ok()?;
-    if mime == "text/uri-list" {
+    let result = if mime == "text/uri-list" {
         parse_uri_list(&raw)
     } else {
         Some(raw)
-    }
+    };
+    tracing::debug!(
+        seq,
+        mime,
+        bytes = result.as_ref().map_or(0, String::len),
+        "read clipboard text"
+    );
+    result
 }
 
 fn process_signal(
@@ -225,29 +248,52 @@ fn process_signal(
     source_app: String,
     owner_client: String,
 ) -> Option<ClipboardEvent> {
-    if seq == 0 || owner_client == CLIENT_ID {
+    if seq == 0 {
+        tracing::debug!("ignoring empty ClipboardChanged signal");
+        return None;
+    }
+    if owner_client == CLIENT_ID {
+        tracing::debug!(seq, "suppressing self-paste ClipboardChanged signal");
         return None;
     }
 
-    let (mime, kind) = select_capture_mime(&mime_types)?;
+    let Some((mime, kind)) = select_capture_mime(&mime_types) else {
+        tracing::debug!(seq, mimes = ?mime_types, "skipping ClipboardChanged with unsupported mime types");
+        return None;
+    };
     let data = read_selection_bytes(conn, seq, mime)?;
+    let bytes = data.len();
 
     let payload = match kind {
         "image" => ClipboardPayload::ImagePng(validate_image_png(data)?),
         "uri_list" => {
-            let raw = String::from_utf8(data).ok()?;
+            let raw = match String::from_utf8(data) {
+                Ok(raw) => raw,
+                Err(err) => {
+                    tracing::debug!(seq, mime, error = %err, "skipping non-UTF-8 uri-list clipboard payload");
+                    return None;
+                }
+            };
             ClipboardPayload::Text(parse_uri_list(&raw)?)
         }
         "text" => {
-            let raw = String::from_utf8(data).ok()?;
+            let raw = match String::from_utf8(data) {
+                Ok(raw) => raw,
+                Err(err) => {
+                    tracing::debug!(seq, mime, error = %err, "skipping non-UTF-8 text clipboard payload");
+                    return None;
+                }
+            };
             ClipboardPayload::Text(filter_text(raw)?)
         }
         _ => return None,
     };
 
+    let source_app = normalize_source_app(&source_app);
+    tracing::debug!(seq, mime, kind, bytes, source_app = %source_app, "accepted ClipboardChanged event");
     Some(ClipboardEvent {
         payload,
-        source_app: normalize_source_app(&source_app),
+        source_app,
         created_at: TimestampMs::now(),
     })
 }
@@ -256,7 +302,7 @@ fn run_listener(tx: Sender<ClipboardEvent>) {
     let conn = match Connection::session() {
         Ok(conn) => conn,
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to connect to session D-Bus for clipboard: {err}");
+            tracing::error!(error = %err, "failed to connect to session D-Bus for clipboard");
             return;
         }
     };
@@ -266,7 +312,7 @@ fn run_listener(tx: Sender<ClipboardEvent>) {
     {
         Ok(conn) => conn,
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to open clipboard reader D-Bus connection: {err}");
+            tracing::error!(error = %err, "failed to open clipboard reader D-Bus connection");
             return;
         }
     };
@@ -281,7 +327,7 @@ fn run_listener(tx: Sender<ClipboardEvent>) {
     })() {
         Ok(rule) => rule,
         Err(err) => {
-            eprintln!("pastepaw-rust: invalid ClipboardChanged match rule: {err}");
+            tracing::error!(error = %err, "invalid ClipboardChanged match rule");
             return;
         }
     };
@@ -289,16 +335,18 @@ fn run_listener(tx: Sender<ClipboardEvent>) {
     let iter = match MessageIterator::for_match_rule(rule, &conn, None) {
         Ok(iter) => iter,
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to subscribe to ClipboardChanged: {err}");
+            tracing::error!(error = %err, "failed to subscribe to ClipboardChanged");
             return;
         }
     };
+
+    tracing::info!("Linux clipboard listener started");
 
     for message in iter {
         let message = match message {
             Ok(msg) => msg,
             Err(err) => {
-                eprintln!("pastepaw-rust: clipboard D-Bus stream error: {err}");
+                tracing::error!(error = %err, "clipboard D-Bus stream error");
                 break;
             }
         };
@@ -307,7 +355,7 @@ fn run_listener(tx: Sender<ClipboardEvent>) {
             match message.body().deserialize() {
                 Ok(body) => body,
                 Err(err) => {
-                    eprintln!("pastepaw-rust: failed to decode ClipboardChanged signal: {err}");
+                    tracing::error!(error = %err, "failed to decode ClipboardChanged signal");
                     continue;
                 }
             };
@@ -319,6 +367,7 @@ fn run_listener(tx: Sender<ClipboardEvent>) {
             break;
         }
     }
+    tracing::debug!("Linux clipboard listener exited");
 }
 
 pub(super) fn start(tx: Sender<ClipboardEvent>) {

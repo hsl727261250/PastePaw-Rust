@@ -41,11 +41,13 @@ pub(super) fn acquire() -> AcquireResult {
 
     let last_error = unsafe { GetLastError() };
     if last_error == ERROR_ALREADY_EXISTS {
+        tracing::debug!(mutex = MUTEX_NAME, "Windows single-instance mutex already exists");
         unsafe {
             CloseHandle(handle);
         }
         return AcquireResult::AlreadyRunning;
     }
 
+    tracing::debug!(mutex = MUTEX_NAME, "acquired Windows single-instance mutex");
     AcquireResult::Acquired(InstanceGuard { handle })
 }

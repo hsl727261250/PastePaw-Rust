@@ -30,14 +30,14 @@ fn session_connection() -> Option<Connection> {
             Some(conn)
         }
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to connect to session D-Bus: {err}");
+            tracing::error!(error = %err, "failed to connect to session D-Bus for window shell");
             None
         }
     }
 }
 
 fn log_call_error(method: &str, err: &zbus::Error) {
-    eprintln!("pastepaw-rust: ShellHelper.{method} failed: {err}");
+    tracing::error!(method, error = %err, "ShellHelper D-Bus call failed");
 }
 
 /// Register the bottom history panel geometry with `WindowDock`.
@@ -46,14 +46,17 @@ pub(super) fn register_panel() {
         return;
     };
     let height = layout::PANEL_HEIGHT.round() as i32;
-    if let Err(err) = conn.call_method(
+    match conn.call_method(
         Some(BUS_NAME),
         OBJECT_PATH,
         Some(WINDOW_DOCK_INTERFACE),
         "RegisterWindow",
         &(APP_ID, height, DOCK_EDGE_BOTTOM),
     ) {
-        log_call_error("WindowDock.RegisterWindow", &err);
+        Ok(_) => {
+            tracing::info!(app_id = APP_ID, height, edge = DOCK_EDGE_BOTTOM, "registered bottom dock panel");
+        }
+        Err(err) => log_call_error("WindowDock.RegisterWindow", &err),
     }
 }
 
@@ -78,13 +81,15 @@ pub(super) fn prepare_open() -> Option<Bounds<Pixels>> {
     let (x, y, width, height): (i32, i32, i32, i32) = match reply.body().deserialize() {
         Ok(rect) => rect,
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to decode WindowDock.PrepareOpen reply: {err}");
+            tracing::error!(error = %err, "failed to decode WindowDock.PrepareOpen reply");
             return None;
         }
     };
     if width <= 0 || height <= 0 {
+        tracing::warn!(x, y, width, height, "WindowDock.PrepareOpen returned invalid work area");
         return None;
     }
+    tracing::debug!(x, y, width, height, "WindowDock.PrepareOpen returned work area");
     Some(Bounds::new(
         point(px(x as f32), px(y as f32)),
         size(px(width as f32), px(height as f32)),
@@ -96,13 +101,14 @@ pub(super) fn restore_focus() {
     let Some(conn) = session_connection() else {
         return;
     };
-    if let Err(err) = conn.call_method(
+    match conn.call_method(
         Some(BUS_NAME),
         OBJECT_PATH,
         Some(FOCUS_INTERFACE),
         "RestoreFocus",
         &(),
     ) {
-        log_call_error("Focus.RestoreFocus", &err);
+        Ok(_) => tracing::debug!("Focus.RestoreFocus requested"),
+        Err(err) => log_call_error("Focus.RestoreFocus", &err),
     }
 }

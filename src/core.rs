@@ -65,10 +65,17 @@ impl HistoryStore {
                 .then_with(|| a.created_at.cmp(&b.created_at))
         });
 
-        let folders = metas.into_iter().map(Folder::from_meta).collect();
+        let folders: Vec<Folder> = metas.into_iter().map(Folder::from_meta).collect();
+        let default = ClipList::from_loaded(default_clips, Some(DEFAULT_MAX_UNPINNED), true);
+        tracing::info!(
+            root = %paths.root().display(),
+            default_clips = default.len(),
+            folders = folders.len(),
+            "history store opened"
+        );
         Ok(Self {
             paths,
-            default: ClipList::from_loaded(default_clips, Some(DEFAULT_MAX_UNPINNED), true),
+            default,
             folders,
             folders_meta_dirty: false,
             pending_deleted_folders: Vec::new(),
@@ -114,7 +121,15 @@ impl HistoryStore {
         }
 
         let clips = file_io::jsonl::load_clips(&self.paths.folder_jsonl(folder_id))?;
+        let count = clips.len();
+        let folder_name = self.folders[idx].meta.name.clone();
         self.folders[idx].load_clips(clips);
+        tracing::debug!(
+            folder_id = %folder_id.0,
+            folder_name = %folder_name,
+            clips = count,
+            "lazy-loaded folder clips"
+        );
         Ok(())
     }
 
@@ -153,8 +168,22 @@ impl HistoryStore {
         created_at: TimestampMs,
     ) -> ClipId {
         let clip = Clip::new_text(content, source_app, created_at);
+        let bytes = clip.content.len();
+        let chars = clip.content_len;
+        let hash_prefix = clip.content_hash.0.get(..8).unwrap_or(&clip.content_hash.0).to_owned();
+        let source_app = clip.source_app.clone();
         let (id, evicted) = self.default.push(clip);
+        let evicted_images = evicted.len();
         self.pending_removed_images.extend(evicted);
+        tracing::debug!(
+            clip_id = %id.0,
+            bytes,
+            chars,
+            hash = %hash_prefix,
+            source_app = %source_app,
+            evicted_images,
+            "added text clip to default history"
+        );
         id
     }
 
@@ -167,10 +196,21 @@ impl HistoryStore {
         created_at: TimestampMs,
     ) -> io::Result<ClipId> {
         let hash = ContentHash::from_bytes(png_bytes);
+        let hash_prefix = hash.0.get(..8).unwrap_or(&hash.0).to_owned();
         file_io::image::write_image(&self.paths, &hash, png_bytes)?;
         let clip = Clip::new_image(hash, png_bytes.len() as u64, source_app, created_at);
+        let source_app = clip.source_app.clone();
         let (id, evicted) = self.default.push(clip);
+        let evicted_images = evicted.len();
         self.pending_removed_images.extend(evicted);
+        tracing::debug!(
+            clip_id = %id.0,
+            bytes = png_bytes.len(),
+            hash = %hash_prefix,
+            source_app = %source_app,
+            evicted_images,
+            "added image clip to default history"
+        );
         Ok(id)
     }
 
@@ -211,6 +251,12 @@ impl HistoryStore {
             return Ok(false);
         };
         self.pending_removed_images.extend(evicted);
+        tracing::info!(
+            clip_id = %clip_id.0,
+            pinned,
+            partition = ?target,
+            "updated clip pin state"
+        );
         Ok(true)
     }
 
@@ -233,6 +279,12 @@ impl HistoryStore {
         if clip.kind == ClipKind::Image {
             self.pending_removed_images.insert(clip.content_hash);
         }
+        tracing::info!(
+            clip_id = %clip_id.0,
+            kind = ?clip.kind,
+            partition = ?target,
+            "deleted clip"
+        );
         Ok(true)
     }
 
@@ -246,6 +298,11 @@ impl HistoryStore {
             .map_or(0, |m| m + 1);
         let folder = Folder::new(name, created_at, next_order);
         let id = folder.meta.id.clone();
+        tracing::info!(
+            folder_id = %id.0,
+            folder_name = %folder.meta.name,
+            "created folder"
+        );
         self.folders.push(folder);
         self.folders_meta_dirty = true;
         id
@@ -259,7 +316,14 @@ impl HistoryStore {
         if folder.meta.name == new_name {
             return true;
         }
+        let old_name = folder.meta.name.clone();
         folder.rename(new_name);
+        tracing::info!(
+            folder_id = %folder_id.0,
+            old_name = %old_name,
+            new_name = %folder.meta.name,
+            "renamed folder"
+        );
         self.folders_meta_dirty = true;
         true
     }
@@ -274,6 +338,11 @@ impl HistoryStore {
         if let Some(clips) = removed.clips() {
             self.pending_removed_images.extend(clips.image_hashes());
         }
+        tracing::info!(
+            folder_id = %removed.meta.id.0,
+            folder_name = %removed.meta.name,
+            "marked folder for deletion"
+        );
         self.pending_deleted_folders.push(removed.meta.id);
         self.folders_meta_dirty = true;
         true
@@ -326,6 +395,12 @@ impl HistoryStore {
                 .1,
         };
         self.pending_removed_images.extend(evicted);
+        tracing::info!(
+            clip_id = %clip_id.0,
+            from = ?from,
+            to = ?to,
+            "moved clip"
+        );
         Ok(true)
     }
 

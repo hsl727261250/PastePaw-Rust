@@ -8,7 +8,7 @@ use crate::core::clip::Clip;
 use crate::core::file_io::atomic_write;
 use crate::core::folder::FolderMeta;
 
-/// Streams a JSONL file line by line, skipping malformed lines with a warning to stderr.
+/// Streams a JSONL file line by line, skipping malformed lines with a warning log.
 /// Returns an empty `Vec` when the file does not exist yet.
 pub fn load_clips(path: &Path) -> io::Result<Vec<Clip>> {
     let file = match File::open(path) {
@@ -28,9 +28,11 @@ pub fn load_clips(path: &Path) -> io::Result<Vec<Clip>> {
             Ok(n) => n,
             Err(err) if err.kind() == ErrorKind::InvalidData => {
                 line_no += 1;
-                eprintln!(
-                    "pastepaw-rust: skipping invalid UTF-8 at {}:{line_no}: {err}",
-                    path.display()
+                tracing::warn!(
+                    path = %path.display(),
+                    line_no,
+                    error = %err,
+                    "skipping invalid UTF-8 JSONL line"
                 );
                 continue;
             }
@@ -47,9 +49,11 @@ pub fn load_clips(path: &Path) -> io::Result<Vec<Clip>> {
         match serde_json::from_str::<Clip>(trimmed) {
             Ok(clip) => clips.push(clip),
             Err(err) => {
-                eprintln!(
-                    "pastepaw-rust: skipping corrupted JSONL line at {}:{line_no}: {err}",
-                    path.display()
+                tracing::warn!(
+                    path = %path.display(),
+                    line_no,
+                    error = %err,
+                    "skipping corrupted JSONL line"
                 );
             }
         }
@@ -81,9 +85,10 @@ pub fn load_folders(path: &Path) -> io::Result<Vec<FolderMeta>> {
     match serde_json::from_reader::<_, Vec<FolderMeta>>(reader) {
         Ok(metas) => Ok(metas),
         Err(err) => {
-            eprintln!(
-                "pastepaw-rust: failed to parse folder registry at {}: {err}",
-                path.display()
+            tracing::warn!(
+                path = %path.display(),
+                error = %err,
+                "failed to parse folder registry"
             );
             Ok(Vec::new())
         }

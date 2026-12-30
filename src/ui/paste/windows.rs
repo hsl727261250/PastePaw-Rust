@@ -57,6 +57,7 @@ pub(super) fn send_paste() {
                 thread::sleep(FOCUS_POLL_INTERVAL);
             }
             if !ready {
+                tracing::warn!("skipping Shift+Insert paste because foreground focus stayed in PastePaw");
                 return;
             }
 
@@ -68,6 +69,7 @@ pub(super) fn send_paste() {
                 keyboard_input(VK_INSERT, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
                 keyboard_input(VK_SHIFT, KEYEVENTF_KEYUP),
             ];
+            tracing::info!("injecting Shift+Insert paste via SendInput");
             // SAFETY: `inputs` is a contiguous initialized array of `INPUT` structs.
             let sent = unsafe {
                 SendInput(
@@ -77,10 +79,7 @@ pub(super) fn send_paste() {
                 )
             };
             if sent != inputs.len() as u32 {
-                eprintln!(
-                    "pastepaw-rust: SendInput sent {sent}/{} events for Shift+Insert",
-                    inputs.len()
-                );
+                tracing::error!(sent, expected = inputs.len(), "SendInput sent incomplete Shift+Insert sequence");
             }
         });
 }

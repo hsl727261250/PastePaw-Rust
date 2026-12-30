@@ -46,8 +46,14 @@ fn acquire_at_path(path: &Path) -> AcquireResult {
     };
 
     match file.try_lock() {
-        Ok(()) => AcquireResult::Acquired(InstanceGuard { _file: file }),
-        Err(TryLockError::WouldBlock) => AcquireResult::AlreadyRunning,
+        Ok(()) => {
+            tracing::debug!(path = %path.display(), "acquired Linux single-instance lock");
+            AcquireResult::Acquired(InstanceGuard { _file: file })
+        }
+        Err(TryLockError::WouldBlock) => {
+            tracing::debug!(path = %path.display(), "Linux single-instance lock already held");
+            AcquireResult::AlreadyRunning
+        }
         Err(TryLockError::Error(err)) => AcquireResult::Failed(format!(
             "failed to lock file {}: {err}",
             path.display()

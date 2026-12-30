@@ -232,39 +232,61 @@ fn handle_clipboard_update(hwnd: HWND) {
     let seq = unsafe { GetClipboardSequenceNumber() };
     let prev_seq = LAST_SEQUENCE.with(Cell::get);
     if seq != 0 && seq == prev_seq {
+        tracing::debug!(seq, "skipping duplicate WM_CLIPBOARDUPDATE sequence");
         return;
     }
     LAST_SEQUENCE.with(|cell| cell.set(seq));
 
     let (source_app, is_self) = capture_source_app();
     if is_self {
+        tracing::debug!(seq, "suppressing self-owned clipboard update");
         consume_oldest_self_write();
         return;
     }
 
     let Some(_guard) = ClipboardGuard::open(hwnd) else {
+        tracing::warn!(seq, "failed to open Windows clipboard after retries");
         return;
     };
 
     // Priority: Image > file:// URI (CF_HDROP) > plain text (CF_UNICODETEXT).
-    let (payload, hash) = if let Some(png_bytes) = unsafe { read_image_png() } {
+    let (payload, kind, bytes, hash) = if let Some(png_bytes) = unsafe { read_image_png() } {
+        let bytes = png_bytes.len();
         let hash = ContentHash::from_bytes(&png_bytes);
-        (ClipboardPayload::ImagePng(png_bytes), hash)
+        (ClipboardPayload::ImagePng(png_bytes), "image", bytes, hash)
     } else if let Some(uri_text) = unsafe { read_hdrop_uris() } {
+        let bytes = uri_text.len();
         let hash = ContentHash::from_bytes(uri_text.as_bytes());
-        (ClipboardPayload::Text(uri_text), hash)
+        (ClipboardPayload::Text(uri_text), "uri_list", bytes, hash)
     } else if let Some(text) = unsafe { read_unicode_text() } {
+        let bytes = text.len();
         let hash = ContentHash::from_bytes(text.as_bytes());
-        (ClipboardPayload::Text(text), hash)
+        (ClipboardPayload::Text(text), "text", bytes, hash)
     } else {
+        tracing::debug!(seq, "skipping WM_CLIPBOARDUPDATE with no supported payload");
         return;
     };
 
     drop(_guard);
 
     if consume_self_write(&hash) {
+        tracing::debug!(
+            seq,
+            kind,
+            hash = hash.0.get(..8).unwrap_or(&hash.0),
+            "suppressing self-write clipboard echo"
+        );
         return;
     }
+
+    tracing::debug!(
+        seq,
+        kind,
+        bytes,
+        hash = hash.0.get(..8).unwrap_or(&hash.0),
+        source_app = %source_app,
+        "accepted WM_CLIPBOARDUPDATE event"
+    );
 
     let event = ClipboardEvent {
         payload,
@@ -342,14 +364,16 @@ fn run_listener(tx: Sender<ClipboardEvent>) {
         )
     };
     if hwnd.is_null() {
-        eprintln!("pastepaw-rust: failed to create clipboard listener window");
+        tracing::error!("failed to create Windows clipboard listener window");
         return;
     }
 
     if unsafe { AddClipboardFormatListener(hwnd) } == 0 {
-        eprintln!("pastepaw-rust: AddClipboardFormatListener failed");
+        tracing::error!("AddClipboardFormatListener failed");
         return;
     }
+
+    tracing::info!("Windows clipboard listener started");
 
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     while unsafe { GetMessageW(&mut msg, ptr::null_mut(), 0, 0) } > 0 {

@@ -137,6 +137,7 @@ impl StatusNotifierItem {
     fn context_menu(&self, _x: i32, _y: i32) {}
 
     fn activate(&self, _x: i32, _y: i32) {
+        tracing::debug!("tray icon activated");
         let _ = self.tx.try_send(TrayEvent::OpenSettings);
     }
 
@@ -271,6 +272,7 @@ impl DBusMenu {
         if event_id == "clicked"
             && let Some(event) = event_for_menu_id(id)
         {
+            tracing::info!(?event, menu_id = id, "tray menu item clicked");
             let _ = self.tx.try_send(event);
         }
     }
@@ -280,6 +282,7 @@ impl DBusMenu {
             if event_id == "clicked"
                 && let Some(event) = event_for_menu_id(id)
             {
+                tracing::info!(?event, menu_id = id, "tray menu item clicked");
                 let _ = self.tx.try_send(event);
             }
         }
@@ -380,6 +383,7 @@ fn watch_color_scheme(conn: Connection, is_dark_panel: Arc<Mutex<bool>>) {
         if *guard != next_dark {
             *guard = next_dark;
             drop(guard);
+            tracing::debug!(is_dark_panel = next_dark, "tray icon color scheme updated");
             let _ = conn.emit_signal(
                 None::<&str>,
                 SNI_PATH,
@@ -417,6 +421,8 @@ fn run_tray(tx: Sender<TrayEvent>) -> zbus::Result<()> {
     let watcher = Proxy::new(&conn, WATCHER_SERVICE, WATCHER_PATH, WATCHER_IFACE)?;
     watcher.call::<_, _, ()>("RegisterStatusNotifierItem", &(service_name.as_str(),))?;
 
+    tracing::info!(service = %service_name, is_dark_panel = initial_dark, "Linux system tray registered");
+
     watch_color_scheme(conn.clone(), is_dark_panel);
 
     // Keep the DBus connection alive even if portal theme watching is unavailable or stops.
@@ -430,7 +436,7 @@ pub(super) fn start(tx: Sender<TrayEvent>) {
         .name("pastepaw-tray".into())
         .spawn(move || {
             if let Err(err) = run_tray(tx) {
-                eprintln!("pastepaw-rust: failed to start Linux system tray: {err}");
+                tracing::error!(error = %err, "failed to start Linux system tray");
             }
         });
 }

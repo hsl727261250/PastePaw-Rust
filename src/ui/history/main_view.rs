@@ -228,10 +228,17 @@ impl MainView {
                         PartitionTarget::Folder(_) => EmptyState::Folder,
                     }
                 };
+                tracing::debug!(
+                    partition = ?partition,
+                    query_len = self.search_query.trim().chars().count(),
+                    matches = clips.len(),
+                    empty_state = ?empty_state,
+                    "refreshed history clip list"
+                );
                 self.clip_list.set_clips(clips, empty_state, preferred_index);
             }
             Err(err) => {
-                eprintln!("pastepaw-rust: failed to load partition clips: {err}");
+                tracing::error!(partition = ?partition, error = %err, "failed to load partition clips");
                 self.clip_list
                     .set_clips(Vec::new(), EmptyState::LoadError, preferred_index);
             }
@@ -325,7 +332,8 @@ impl MainView {
             return;
         }
 
-        self.selected_partition = target;
+        self.selected_partition = target.clone();
+        tracing::debug!(partition = ?target, "switched history partition");
         self.search_open = false;
         self.search_query.clear();
         self.search_input.update(cx, |input, cx| {
@@ -565,9 +573,10 @@ impl MainView {
                             Ok(true) => self.refresh_from_store(None, cx),
                             Ok(false) => {}
                             Err(err) => {
-                                eprintln!(
-                                    "pastepaw-rust: failed to update pin state for clip {}: {err}",
-                                    clip_id.0
+                                tracing::error!(
+                                    clip_id = %clip_id.0,
+                                    error = %err,
+                                    "failed to update pin state for clip"
                                 );
                             }
                         }
@@ -584,9 +593,11 @@ impl MainView {
                             Ok(true) => self.refresh_from_store(removed_index, cx),
                             Ok(false) => {}
                             Err(err) => {
-                                eprintln!(
-                                    "pastepaw-rust: failed to move clip {} to folder {}: {err}",
-                                    clip_id.0, target_folder_id.0
+                                tracing::error!(
+                                    clip_id = %clip_id.0,
+                                    folder_id = %target_folder_id.0,
+                                    error = %err,
+                                    "failed to move clip to folder"
                                 );
                             }
                         }
@@ -602,9 +613,10 @@ impl MainView {
                             Ok(true) => self.refresh_from_store(removed_index, cx),
                             Ok(false) => {}
                             Err(err) => {
-                                eprintln!(
-                                    "pastepaw-rust: failed to delete clip {}: {err}",
-                                    clip_id.0
+                                tracing::error!(
+                                    clip_id = %clip_id.0,
+                                    error = %err,
+                                    "failed to delete clip"
                                 );
                             }
                         }
@@ -668,7 +680,7 @@ impl MainView {
         let Some(entry) = self.clip_list.find(clip_id) else {
             return false;
         };
-        match entry.clip.kind {
+        let ok = match entry.clip.kind {
             ClipKind::Text => match clipboard::write_text(&entry.clip.content) {
                 WriteOutcome::Handled(ok) => ok,
                 WriteOutcome::UseGpui => {
@@ -688,14 +700,19 @@ impl MainView {
                     }
                 },
                 Err(err) => {
-                    eprintln!(
-                        "pastepaw-rust: failed to read image clip {}: {err}",
-                        entry.clip.id.0
+                    tracing::error!(
+                        clip_id = %entry.clip.id.0,
+                        error = %err,
+                        "failed to read image clip"
                     );
                     false
                 }
             },
+        };
+        if ok {
+            tracing::info!(clip_id = %clip_id.0, kind = ?entry.clip.kind, "copied clip to clipboard");
         }
+        ok
     }
 
     fn show_copy_feedback(&mut self, clip_id: ClipId, cx: &mut Context<Self>) {
@@ -725,6 +742,7 @@ impl MainView {
     }
 
     fn close_panel(&mut self, window: &mut Window) {
+        tracing::debug!("closing history panel");
         self.was_active = false;
         window.remove_window();
         window_shell::restore_focus();
@@ -734,6 +752,7 @@ impl MainView {
         if !self.copy_clip_to_clipboard(clip_id, cx) {
             return;
         }
+        tracing::info!(clip_id = %clip_id.0, "auto-pasting clip");
         self.clip_list.selected_clip_id = Some(clip_id.clone());
         self.menu = None;
         self.close_panel(window);

@@ -133,6 +133,7 @@ pub fn acquire() -> AcquireResult {
 
 /// Display a standalone GPUI notice window and return once the user dismisses it.
 pub fn show_notice(spec: NoticeSpec) {
+    tracing::info!(heading = spec.heading, is_error = spec.is_error, "showing notice dialog");
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
@@ -148,7 +149,7 @@ pub fn show_notice(spec: NoticeSpec) {
                     });
                 }
                 Err(err) => {
-                    eprintln!("pastepaw-rust: failed to open notice window: {err:#}");
+                    tracing::error!(error = %format!("{err:#}"), "failed to open notice window");
                     cx.update(|cx| cx.quit());
                 }
             })

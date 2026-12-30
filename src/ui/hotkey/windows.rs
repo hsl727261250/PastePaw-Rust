@@ -107,7 +107,7 @@ fn read_disabled_hotkeys() -> Option<String> {
         return Some(String::new());
     }
     if status != ERROR_SUCCESS {
-        eprintln!("pastepaw-rust: failed to query DisabledHotkeys (status {status})");
+        tracing::error!(status, "failed to query DisabledHotkeys");
         return None;
     }
 
@@ -125,7 +125,7 @@ fn read_disabled_hotkeys() -> Option<String> {
         )
     };
     if status != ERROR_SUCCESS {
-        eprintln!("pastepaw-rust: failed to read DisabledHotkeys (status {status})");
+        tracing::error!(status, "failed to read DisabledHotkeys");
         return None;
     }
 
@@ -150,7 +150,7 @@ fn write_disabled_hotkeys(value: &str) -> bool {
         )
     };
     if status != ERROR_SUCCESS {
-        eprintln!("pastepaw-rust: failed to write DisabledHotkeys (status {status})");
+        tracing::error!(status, "failed to write DisabledHotkeys");
         return false;
     }
     true
@@ -177,7 +177,7 @@ fn read_enable_clipboard_history() -> Option<u32> {
         return None;
     }
     if status != ERROR_SUCCESS {
-        eprintln!("pastepaw-rust: failed to read EnableClipboardHistory (status {status})");
+        tracing::error!(status, "failed to read EnableClipboardHistory");
         return None;
     }
     Some(data)
@@ -199,7 +199,7 @@ fn write_clipboard_history_disabled() -> bool {
         )
     };
     if status != ERROR_SUCCESS {
-        eprintln!("pastepaw-rust: failed to write EnableClipboardHistory (status {status})");
+        tracing::error!(status, "failed to write EnableClipboardHistory");
         return false;
     }
     true
@@ -276,7 +276,7 @@ fn restart_explorer_and_wait() {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
     {
-        eprintln!("pastepaw-rust: failed to relaunch explorer.exe: {err}");
+        tracing::error!(error = %err, "failed to relaunch explorer.exe");
         return;
     }
 
@@ -297,6 +297,7 @@ fn try_register_hotkey(hwnd: HWND) -> Result<(), u32> {
     if ok != 0 {
         IS_REGISTERED.with(|flag| flag.set(true));
         WARNING_SHOWN.with(|flag| flag.set(false));
+        tracing::info!("global hotkey Win+V registered");
         Ok(())
     } else {
         IS_REGISTERED.with(|flag| flag.set(false));
@@ -309,6 +310,7 @@ fn unregister_if_needed(hwnd: HWND) {
         unsafe {
             UnregisterHotKey(hwnd, HOTKEY_ID);
         }
+        tracing::debug!("global hotkey Win+V unregistered");
     }
 }
 
@@ -320,7 +322,7 @@ fn bind_hotkey(hwnd: HWND, from_repair: bool) {
     match try_register_hotkey(hwnd) {
         Ok(()) => return,
         Err(err) if err != ERROR_HOTKEY_ALREADY_REGISTERED => {
-            eprintln!("pastepaw-rust: RegisterHotKey(Win+V) failed (error {err})");
+            tracing::error!(error_code = err, "RegisterHotKey(Win+V) failed");
             return;
         }
         Err(_) => {}
@@ -334,18 +336,15 @@ fn bind_hotkey(hwnd: HWND, from_repair: bool) {
                 return;
             }
             warn_hotkey_occupied(from_repair);
-            eprintln!(
-                "pastepaw-rust: RegisterHotKey(Win+V) still failed after Explorer restart"
-            );
+            tracing::warn!("RegisterHotKey(Win+V) still failed after Explorer restart");
         } else {
-            eprintln!(
-                "pastepaw-rust: Explorer restart declined; Win+V will be available after \
-                 restarting Explorer or signing in again"
+            tracing::warn!(
+                "Explorer restart declined; Win+V will be available after restarting Explorer or signing in again"
             );
         }
     } else {
         warn_hotkey_occupied(from_repair);
-        eprintln!("pastepaw-rust: RegisterHotKey(Win+V) failed: already occupied");
+        tracing::warn!("RegisterHotKey(Win+V) failed: already occupied");
     }
 }
 
@@ -358,6 +357,7 @@ unsafe extern "system" fn wnd_proc(
     match msg {
         WM_HOTKEY => {
             if wparam == HOTKEY_ID as usize {
+                tracing::debug!("global hotkey Win+V activated");
                 HOTKEY_TX.with(|slot| {
                     if let Some(tx) = slot.borrow().as_ref() {
                         let _ = tx.try_send(HotkeyEvent::ToggleHistory);
@@ -418,7 +418,7 @@ fn run_hotkey(tx: Sender<HotkeyEvent>, hwnd_slot: Arc<AtomicIsize>) {
             ptr::null(),
         );
         if hwnd.is_null() {
-            eprintln!("pastepaw-rust: failed to create Windows hotkey message window");
+            tracing::error!("failed to create Windows hotkey message window");
             return;
         }
 
@@ -426,6 +426,7 @@ fn run_hotkey(tx: Sender<HotkeyEvent>, hwnd_slot: Arc<AtomicIsize>) {
             *slot.borrow_mut() = Some(tx);
         });
         hwnd_slot.store(hwnd as isize, Ordering::Release);
+        tracing::info!("Windows hotkey listener started");
 
         bind_hotkey(hwnd, false);
 

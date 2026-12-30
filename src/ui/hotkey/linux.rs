@@ -32,14 +32,15 @@ impl Handle {
 }
 
 fn register_hotkey_on(conn: &Connection) {
-    if let Err(err) = conn.call_method(
+    match conn.call_method(
         Some(BUS_NAME),
         OBJECT_PATH,
         Some(HOTKEY_INTERFACE),
         "RegisterHotkey",
         &(HOTKEY_ACCELERATOR, true),
     ) {
-        eprintln!("pastepaw-rust: Hotkey.RegisterHotkey failed: {err}");
+        Ok(_) => tracing::info!(accelerator = HOTKEY_ACCELERATOR, "global hotkey registered"),
+        Err(err) => tracing::error!(accelerator = HOTKEY_ACCELERATOR, error = %err, "Hotkey.RegisterHotkey failed"),
     }
 }
 
@@ -47,7 +48,7 @@ fn register_hotkey() {
     let conn = match Connection::session() {
         Ok(conn) => conn,
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to connect to session D-Bus for hotkey repair: {err}");
+            tracing::error!(error = %err, "failed to connect to session D-Bus for hotkey repair");
             return;
         }
     };
@@ -58,7 +59,7 @@ fn run_listener(tx: Sender<HotkeyEvent>) {
     let conn = match Connection::session() {
         Ok(conn) => conn,
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to connect to session D-Bus for hotkey: {err}");
+            tracing::error!(error = %err, "failed to connect to session D-Bus for hotkey");
             return;
         }
     };
@@ -73,7 +74,7 @@ fn run_listener(tx: Sender<HotkeyEvent>) {
     })() {
         Ok(rule) => rule,
         Err(err) => {
-            eprintln!("pastepaw-rust: invalid HotkeyActivated match rule: {err}");
+            tracing::error!(error = %err, "invalid HotkeyActivated match rule");
             return;
         }
     };
@@ -81,18 +82,19 @@ fn run_listener(tx: Sender<HotkeyEvent>) {
     let hotkey_iter = match MessageIterator::for_match_rule(hotkey_rule, &conn, None) {
         Ok(iter) => iter,
         Err(err) => {
-            eprintln!("pastepaw-rust: failed to subscribe to HotkeyActivated: {err}");
+            tracing::error!(error = %err, "failed to subscribe to HotkeyActivated");
             return;
         }
     };
 
+    tracing::info!(accelerator = HOTKEY_ACCELERATOR, "Linux hotkey listener started");
     register_hotkey_on(&conn);
 
     for message in hotkey_iter {
         let message = match message {
             Ok(msg) => msg,
             Err(err) => {
-                eprintln!("pastepaw-rust: hotkey D-Bus stream error: {err}");
+                tracing::error!(error = %err, "hotkey D-Bus stream error");
                 break;
             }
         };
@@ -102,10 +104,12 @@ fn run_listener(tx: Sender<HotkeyEvent>) {
         if !accelerator.eq_ignore_ascii_case(HOTKEY_ACCELERATOR) {
             continue;
         }
+        tracing::debug!(accelerator = %accelerator, "global hotkey activated");
         if tx.try_send(HotkeyEvent::ToggleHistory).is_err() && tx.is_closed() {
             break;
         }
     }
+    tracing::debug!("Linux hotkey listener exited");
 }
 
 pub(super) fn start(tx: Sender<HotkeyEvent>) -> Handle {

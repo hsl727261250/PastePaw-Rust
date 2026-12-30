@@ -141,6 +141,7 @@ unsafe fn update_tray_icon_theme(hwnd: HWND) {
             state.is_dark = next_dark;
         }
     });
+    tracing::debug!(is_dark = next_dark, "Windows tray icon theme updated");
     if !old_hicon.is_null() {
         unsafe {
             DestroyIcon(old_hicon);
@@ -246,6 +247,7 @@ unsafe fn show_context_menu(hwnd: HWND, anchor: POINT) {
 }
 
 fn emit_event(event: TrayEvent) {
+    tracing::info!(?event, "Windows tray event emitted");
     TRAY_STATE.with(|slot| {
         if let Some(state) = slot.borrow().as_ref() {
             let _ = state.tx.try_send(event);
@@ -284,6 +286,7 @@ unsafe extern "system" fn wnd_proc(
             .map_or(0, |state| state.taskbar_created_msg)
     });
     if taskbar_created != 0 && msg == taskbar_created {
+        tracing::info!("TaskbarCreated received; re-adding Windows tray icon");
         let hicon = TRAY_STATE.with(|slot| {
             slot.borrow()
                 .as_ref()
@@ -424,7 +427,7 @@ fn run_tray(tx: Sender<TrayEvent>) {
             ptr::null(),
         );
         if hwnd.is_null() {
-            eprintln!("pastepaw-rust: failed to create Windows tray message window");
+            tracing::error!("failed to create Windows tray message window");
             return;
         }
 
@@ -442,6 +445,7 @@ fn run_tray(tx: Sender<TrayEvent>) {
         });
 
         add_tray_icon(hwnd, hicon);
+        tracing::info!(is_dark, "Windows system tray started");
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
