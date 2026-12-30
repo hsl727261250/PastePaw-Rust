@@ -75,6 +75,7 @@ pub struct MainView {
     groups: Vec<GroupPill>,
     selected_partition: PartitionTarget,
     hovered_target: Option<HoveredTarget>,
+    dragging_group_id: Option<GroupId>,
     copied_clip_id: Option<ClipId>,
     copied_feedback_generation: u64,
     menu: Option<ActiveMenu>,
@@ -221,6 +222,7 @@ impl MainView {
             groups: Vec::new(),
             selected_partition: PartitionTarget::Default,
             hovered_target: None,
+            dragging_group_id: None,
             copied_clip_id: None,
             copied_feedback_generation: 0,
             menu: None,
@@ -880,6 +882,21 @@ impl MainView {
             ControlBarEvent::GroupContextMenu(group_id, position) => {
                 self.open_group_menu(group_id, position, window, cx);
             }
+            ControlBarEvent::GroupDragStart(group_id) => {
+                self.discard_active_inputs(true, window, cx);
+                self.dragging_group_id = Some(group_id);
+                cx.notify();
+            }
+            ControlBarEvent::GroupDrop { dragged, to_index } => {
+                self.dragging_group_id = None;
+                let moved = self
+                    .store
+                    .update(cx, |store, _| store.reorder_group(&dragged, to_index));
+                if moved {
+                    self.refresh_from_store(None, cx);
+                }
+                cx.notify();
+            }
             ControlBarEvent::AddGroupClick => {
                 if self.group_input_mode == Some(GroupInputMode::Create) {
                     let name = self.group_input.read(cx).text().to_string();
@@ -1237,7 +1254,11 @@ impl MainView {
 
         match key {
             "escape" => {
-                if self.menu.take().is_some() {
+                if cx.stop_active_drag(window) {
+                    self.dragging_group_id = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if self.menu.take().is_some() {
                     cx.stop_propagation();
                     cx.notify();
                 } else if self.group_input_mode.is_some() {
@@ -1348,10 +1369,14 @@ impl Render for MainView {
             Some(GroupInputMode::Rename(group_id)) => Some((group_id, &self.group_input)),
             _ => None,
         };
+        if !cx.has_active_drag() {
+            self.dragging_group_id = None;
+        }
         let control_bar = ControlBar {
             groups: &self.groups,
             selected_partition: &self.selected_partition,
             hovered: hovered_control,
+            dragging_group_id: self.dragging_group_id.as_ref(),
             search_mode: self.search_mode,
             search_input: &self.search_input,
             create_group_input,

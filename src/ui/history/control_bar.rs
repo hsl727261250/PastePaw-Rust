@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnimationExt, AnyElement, App, BoxShadow, Entity, FontWeight, Hsla, MouseButton, Pixels,
-    Point, SpringAnimation, SpringConfig, Window, div, prelude::*, px, rgb, rgba, svg, white,
+    AnimationExt, AnyElement, App, BoxShadow, Context, Entity, FontWeight, Hsla, MouseButton,
+    Pixels, Point, SpringAnimation, SpringConfig, Window, div, prelude::*, px, rgb, rgba, svg,
+    white,
 };
 
 use crate::core::{GroupId, PartitionTarget};
@@ -44,6 +45,49 @@ pub enum ControlHoverTarget {
     More,
 }
 
+/// Drag payload and floating ghost pill for reordering custom groups.
+#[derive(Debug, Clone)]
+pub struct DraggedGroup {
+    pub group_id: GroupId,
+    pub name: String,
+    pub color: u32,
+    pub count: Option<usize>,
+    pub text_color: Hsla,
+    pub count_color: Hsla,
+}
+
+impl Render for DraggedGroup {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let mut pill = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(20.0))
+            .py(px(5.0))
+            .rounded_full()
+            .border_1()
+            .border_color(white().opacity(0.6))
+            .bg(rgb(self.color))
+            .opacity(0.78)
+            .whitespace_nowrap()
+            .text_size(px(13.0))
+            .line_height(px(18.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(self.text_color)
+            .child(self.name.clone());
+        if let Some(count) = self.count {
+            pill = pill.child(
+                div()
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(self.count_color)
+                    .child(count.to_string()),
+            );
+        }
+        pill
+    }
+}
+
 /// User interactions emitted by the control bar.
 #[derive(Debug, Clone)]
 pub enum ControlBarEvent {
@@ -52,6 +96,8 @@ pub enum ControlBarEvent {
     SearchInputClear,
     GroupClick(PartitionTarget),
     GroupContextMenu(GroupId, Point<Pixels>),
+    GroupDragStart(GroupId),
+    GroupDrop { dragged: GroupId, to_index: usize },
     AddGroupClick,
     GroupInputClear,
     GroupInputConfirm,
@@ -65,6 +111,7 @@ pub struct ControlBar<'a> {
     pub groups: &'a [GroupPill],
     pub selected_partition: &'a PartitionTarget,
     pub hovered: Option<&'a ControlHoverTarget>,
+    pub dragging_group_id: Option<&'a GroupId>,
     pub search_mode: SearchMode,
     pub search_input: &'a Entity<TextInput>,
     pub create_group_input: Option<&'a Entity<TextInput>>,
@@ -257,6 +304,8 @@ impl<'a> ControlBar<'a> {
 
         let soft_shadow: Hsla = self.theme.shadow_soft.into();
         let strong_shadow: Hsla = self.theme.shadow_strong.into();
+        let drag_accent: Hsla = self.theme.accent.into();
+        let can_reorder = self.groups.len() > 2;
 
         for (index, pill) in self.groups.iter().enumerate() {
             let is_active = self.selected_partition == &pill.target;
@@ -441,6 +490,10 @@ impl<'a> ControlBar<'a> {
                 },
             );
 
+            let is_dragging = matches!(
+                &pill.target,
+                PartitionTarget::Group(id) if self.dragging_group_id == Some(id)
+            );
             // Use a concentric rounded_full border wrapper instead of BoxShadow spread_radius,
             // because GPUI's spread_radius dilates bounds without increasing corner_radii.
             let mut pill_frame = div()
@@ -454,8 +507,61 @@ impl<'a> ControlBar<'a> {
                 } else {
                     white().opacity(0.0)
                 });
+            if is_dragging {
+                pill_frame = pill_frame.opacity(0.4);
+            }
             if !is_editing {
-                pill_frame = pill_frame.active(|style| style.top(px(0.5)).opacity(0.92));
+                pill_frame = pill_frame
+                    .cursor_pointer()
+                    .active(|style| style.top(px(0.5)).opacity(0.92))
+                    .on_click(move |_event, window, cx| {
+                        cx.stop_propagation();
+                        on_click(ControlBarEvent::GroupClick(click_target.clone()), window, cx);
+                    });
+                if can_reorder
+                    && let (PartitionTarget::Group(group_id), Some(color)) =
+                        (&pill.target, pill.color)
+                {
+                    let dragged = DraggedGroup {
+                        group_id: group_id.clone(),
+                        name: pill.name.clone(),
+                        color,
+                        count: pill.count,
+                        text_color: pill_text_color.into(),
+                        count_color: count_color.into(),
+                    };
+                    let drop_target_id = group_id.clone();
+                    let to_index = index - 1;
+                    let on_drag_start = self.on_event.clone();
+                    let on_drop = self.on_event.clone();
+                    pill_frame = pill_frame
+                        .on_drag(dragged, move |value, _offset, window, cx| {
+                            on_drag_start(
+                                ControlBarEvent::GroupDragStart(value.group_id.clone()),
+                                window,
+                                cx,
+                            );
+                            cx.new(|_| value.clone())
+                        })
+                        .can_drop(move |value, _window, _cx| {
+                            value
+                                .downcast_ref::<DraggedGroup>()
+                                .is_some_and(|d| d.group_id != drop_target_id)
+                        })
+                        .drag_over::<DraggedGroup>(move |style, _dragged, _window, _cx| {
+                            style.border_color(drag_accent)
+                        })
+                        .on_drop(move |dragged: &DraggedGroup, window, cx| {
+                            on_drop(
+                                ControlBarEvent::GroupDrop {
+                                    dragged: dragged.group_id.clone(),
+                                    to_index,
+                                },
+                                window,
+                                cx,
+                            );
+                        });
+                }
             }
             let pill_frame = pill_frame.child(animated_button);
 
@@ -468,13 +574,6 @@ impl<'a> ControlBar<'a> {
                 .on_hover(move |hovered, window, cx| {
                     on_hover(ControlBarEvent::Hover(target.clone(), *hovered), window, cx);
                 });
-
-            if !is_editing {
-                slot = slot.cursor_pointer().on_click(move |_event, window, cx| {
-                    cx.stop_propagation();
-                    on_click(ControlBarEvent::GroupClick(click_target.clone()), window, cx);
-                });
-            }
 
             if is_active {
                 slot = slot.child(

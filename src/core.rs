@@ -396,6 +396,31 @@ impl HistoryStore {
         true
     }
 
+    /// Reorders a `Group` within `self.groups` (clamping `to_index`), rewriting
+    /// sequential `sort_order` values only when its position actually changes.
+    pub fn reorder_group(&mut self, group_id: &GroupId, to_index: usize) -> bool {
+        let Some(from_index) = self.groups.iter().position(|g| &g.meta.id == group_id) else {
+            return false;
+        };
+        let target = to_index.min(self.groups.len() - 1);
+        if from_index == target {
+            return false;
+        }
+        let group = self.groups.remove(from_index);
+        self.groups.insert(target, group);
+        for (i, group) in self.groups.iter_mut().enumerate() {
+            group.meta.sort_order = i as i64;
+        }
+        self.groups_meta_dirty = true;
+        tracing::info!(
+            group_id = %group_id.0,
+            from = from_index,
+            to = target,
+            "reordered group"
+        );
+        true
+    }
+
     /// Moves a clip from `from` to `to`, deduplicating against any matching `ContentHash`
     /// already present in `to` (bumping `created_at` on the target clip).
     pub fn move_clip(
@@ -763,6 +788,49 @@ mod tests {
         assert_eq!(r2.groups_deleted, 1);
         assert_eq!(r2.images_deleted, 1);
         assert!(!tmp.paths().image_file(&hash).exists());
+    }
+
+    #[test]
+    fn reorder_group_updates_sort_order_persists_and_ignores_noops() {
+        let tmp = TempHistoryDir::new();
+        let mut store = HistoryStore::open(tmp.paths()).unwrap();
+        let a = store.create_group("A".into(), 0x111111, TimestampMs(1)).unwrap();
+        let b = store.create_group("B".into(), 0x222222, TimestampMs(2)).unwrap();
+        let c = store.create_group("C".into(), 0x333333, TimestampMs(3)).unwrap();
+        store.save().unwrap();
+        assert!(!store.is_dirty());
+
+        // Same index and missing group are no-ops and do not dirty metadata.
+        assert!(!store.reorder_group(&a, 0));
+        assert!(!store.reorder_group(&GroupId("missing".into()), 1));
+        assert!(!store.is_dirty());
+
+        // Move forward, backward, and clamp past the end.
+        assert!(store.reorder_group(&a, 2));
+        assert!(store.is_dirty());
+        let ids = |s: &HistoryStore| {
+            s.groups()
+                .iter()
+                .map(|g| g.meta.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&store), vec![b.clone(), c.clone(), a.clone()]);
+        assert_eq!(
+            store.groups().iter().map(|g| g.meta.sort_order).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+
+        assert!(store.reorder_group(&a, 0));
+        assert_eq!(ids(&store), vec![a.clone(), b.clone(), c.clone()]);
+
+        assert!(store.reorder_group(&b, 99));
+        assert_eq!(ids(&store), vec![a.clone(), c.clone(), b.clone()]);
+
+        let report = store.save().unwrap();
+        assert!(report.groups_meta_saved);
+
+        let reopened = HistoryStore::open(tmp.paths()).unwrap();
+        assert_eq!(ids(&reopened), vec![a, c, b]);
     }
 
     #[test]
