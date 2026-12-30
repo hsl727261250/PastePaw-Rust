@@ -12,8 +12,11 @@ use crate::ui::shared::layout;
 use crate::ui::shared::theme::{self, ThemeTokens};
 
 const HOVER_SPRING: SpringConfig = SpringConfig::new(420.0, 32.0, 1.0);
-const SEARCH_INPUT_WIDTH: f32 = 192.0;
-const FOLDER_INPUT_WIDTH: f32 = 162.0;
+const CONTROL_BTN_SIZE: f32 = 34.0;
+const PILL_CAP_SIZE: f32 = CONTROL_BTN_SIZE - 2.0;
+const CLEAR_BTN_SIZE: f32 = 24.0;
+const SEARCH_PILL_WIDTH: f32 = 248.0;
+const FOLDER_PILL_WIDTH: f32 = 218.0;
 
 /// Lifecycle state of the inline search box and its toggle button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,10 +49,13 @@ pub enum ControlHoverTarget {
 pub enum ControlBarEvent {
     Hover(ControlHoverTarget, bool),
     SearchClick,
+    SearchInputClear,
     FolderClick(PartitionTarget),
     FolderContextMenu(FolderId, Point<Pixels>),
     AddFolderClick,
+    FolderInputClear,
     FolderInputConfirm,
+    MoreClick,
 }
 
 pub type ControlBarEventCallback = Arc<dyn Fn(ControlBarEvent, &mut Window, &mut App) + 'static>;
@@ -69,13 +75,12 @@ pub struct ControlBar<'a> {
 
 impl<'a> ControlBar<'a> {
     #[allow(clippy::too_many_arguments)]
-    fn render_icon_button(
+    fn render_circle_button(
         &self,
         id: &'static str,
         target: ControlHoverTarget,
         icon_bytes: &'static [u8],
         icon_color: Hsla,
-        size_px: f32,
         stop_mouse_down: bool,
         click_event: Option<ControlBarEvent>,
     ) -> AnyElement {
@@ -84,6 +89,10 @@ impl<'a> ControlBar<'a> {
         let hover_target = target.clone();
         let target_val = if is_hovered { 1.0_f32 } else { 0.0_f32 };
         let soft_shadow: Hsla = self.theme.shadow_soft.into();
+        let base_bg: Hsla = self.theme.card_bg.into();
+        let base_border: Hsla = self.theme.border.into();
+        let hover_bg = theme::lerp_hsla(base_bg, icon_color, 0.12);
+        let hover_border = icon_color.opacity(0.32);
 
         let mut btn = div()
             .id(id)
@@ -118,11 +127,11 @@ impl<'a> ControlBar<'a> {
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(size_px))
-                .h(px(size_px))
-                .rounded_lg()
+                .w(px(CONTROL_BTN_SIZE))
+                .h(px(CONTROL_BTN_SIZE))
+                .rounded_full()
                 .border_1()
-                .active(|style| style.bg(icon_color.opacity(0.22)).top(px(0.5)))
+                .active(|style| style.bg(icon_color.opacity(0.20)).top(px(0.5)))
                 .child(
                     svg()
                         .data(icon_bytes)
@@ -135,8 +144,8 @@ impl<'a> ControlBar<'a> {
                     move |el, t| {
                         let t_clamped = t.clamp(0.0, 1.0);
                         el.top(px(-t))
-                            .bg(icon_color.opacity(0.14 * t_clamped))
-                            .border_color(icon_color.opacity(0.28 * t_clamped))
+                            .bg(theme::lerp_hsla(base_bg, hover_bg, t_clamped))
+                            .border_color(theme::lerp_hsla(base_border, hover_border, t_clamped))
                             .shadow(vec![
                                 BoxShadow::new(
                                     px(0.0),
@@ -151,22 +160,84 @@ impl<'a> ControlBar<'a> {
         .into_any_element()
     }
 
-    fn render_inline_input_box(
+    #[allow(clippy::too_many_arguments)]
+    fn render_cap_button(
         &self,
         id: &'static str,
-        width_px: f32,
-        input: &Entity<TextInput>,
+        target: ControlHoverTarget,
+        icon_bytes: &'static [u8],
+        icon_color: Hsla,
+        stop_mouse_down: bool,
+        click_event: ControlBarEvent,
     ) -> AnyElement {
+        let on_hover = self.on_event.clone();
+        let on_click = self.on_event.clone();
+        let mut btn = div()
+            .id(id)
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .w(px(PILL_CAP_SIZE))
+            .h(px(PILL_CAP_SIZE))
+            .rounded_full()
+            .cursor_pointer()
+            .hover(move |style| style.bg(icon_color.opacity(0.12)))
+            .active(move |style| style.bg(icon_color.opacity(0.22)))
+            .on_hover(move |hovered, window, cx| {
+                on_hover(ControlBarEvent::Hover(target.clone(), *hovered), window, cx);
+            })
+            .on_click(move |_event, window, cx| {
+                cx.stop_propagation();
+                on_click(click_event.clone(), window, cx);
+            });
+
+        if stop_mouse_down {
+            btn = btn.on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation();
+            });
+        }
+
+        btn.child(
+            svg()
+                .data(icon_bytes)
+                .size(px(18.0))
+                .text_color(icon_color),
+        )
+        .into_any_element()
+    }
+
+    fn render_clear_button(
+        &self,
+        id: &'static str,
+        clear_event: ControlBarEvent,
+    ) -> AnyElement {
+        let hover_bg: Hsla = self.theme.border.into();
+        let on_click = self.on_event.clone();
         div()
             .id(id)
             .flex()
             .flex_shrink_0()
             .items_center()
-            .w(px(width_px))
+            .justify_center()
+            .w(px(CLEAR_BTN_SIZE))
+            .h(px(CLEAR_BTN_SIZE))
+            .rounded_full()
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
             })
-            .child(div().flex_1().min_w_0().child(input.clone()))
+            .on_click(move |_event, window, cx| {
+                cx.stop_propagation();
+                on_click(clear_event.clone(), window, cx);
+            })
+            .child(
+                svg()
+                    .data(icons::CLOSE)
+                    .size(px(14.0))
+                    .text_color(self.theme.text_muted),
+            )
             .into_any_element()
     }
 
@@ -411,82 +482,204 @@ impl<'a> ControlBar<'a> {
             pills = pills.child(slot.child(animated_button));
         }
 
+        let icon_color: Hsla = self.theme.text_primary.into();
+        let accent: Hsla = self.theme.accent.into();
+        let default_border: Hsla = self.theme.border.into();
+
+        let is_search_open = self.search_mode != SearchMode::Closed;
+        let is_search_editing = self.search_mode == SearchMode::Editing;
+        let is_search_hovered = !is_search_open && self.hovered == Some(&ControlHoverTarget::Search);
+        let search_border = if is_search_editing {
+            accent.opacity(0.75)
+        } else if is_search_hovered {
+            icon_color.opacity(0.32)
+        } else {
+            default_border
+        };
         let search_icon = match self.search_mode {
             SearchMode::Closed => icons::SEARCH,
             SearchMode::Editing => icons::CHECK,
             SearchMode::Confirmed => icons::CLOSE,
         };
-        let is_search_editing = self.search_mode == SearchMode::Editing;
-        let is_creating_folder = self.create_folder_input.is_some();
+        let mut search_inner = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .w(px(SEARCH_PILL_WIDTH - CONTROL_BTN_SIZE))
+            .h_full()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .pl(px(2.0))
+                    .pr(px(if is_search_editing { 2.0 } else { 12.0 }))
+                    .child(self.search_input.clone()),
+            );
+        if is_search_editing {
+            search_inner = search_inner.child(
+                div().flex_shrink_0().pr(px(5.0)).child(self.render_clear_button(
+                    "btn-search-clear",
+                    ControlBarEvent::SearchInputClear,
+                )),
+            );
+        }
+        let mut search_box = div()
+            .id("search-input-box")
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(px(CONTROL_BTN_SIZE))
+            .rounded_full()
+            .border_1()
+            .border_color(search_border)
+            .bg(self.theme.card_bg)
+            .overflow_hidden()
+            .child(self.render_cap_button(
+                "btn-search",
+                ControlHoverTarget::Search,
+                search_icon,
+                icon_color,
+                is_search_editing,
+                ControlBarEvent::SearchClick,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .items_center()
+                    .justify_start()
+                    .overflow_hidden()
+                    .child(search_inner),
+            );
+        if is_search_open {
+            search_box = search_box.on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation();
+            });
+        }
+        let search_area = search_box
+            .with_spring(
+                "search-pill-expand",
+                SpringAnimation::new(HOVER_SPRING).to(if is_search_open {
+                    SEARCH_PILL_WIDTH
+                } else {
+                    CONTROL_BTN_SIZE
+                }),
+                |el, w| el.w(px(w.max(CONTROL_BTN_SIZE))),
+            )
+            .into_any_element();
 
-        let icon_color: Hsla = self.theme.text_primary.into();
-        let search_btn = self.render_icon_button(
-            "btn-search",
-            ControlHoverTarget::Search,
-            search_icon,
-            icon_color,
-            34.0,
-            is_search_editing,
-            Some(ControlBarEvent::SearchClick),
-        );
-        let add_btn = self.render_icon_button(
-            "btn-add-folder",
-            ControlHoverTarget::AddFolder,
-            if is_creating_folder {
-                icons::CHECK
-            } else {
-                icons::PLUS
-            },
-            icon_color,
-            32.0,
-            is_creating_folder,
-            Some(ControlBarEvent::AddFolderClick),
-        );
-        let more_btn = self.render_icon_button(
+        let is_creating_folder = self.create_folder_input.is_some();
+        let is_add_hovered =
+            !is_creating_folder && self.hovered == Some(&ControlHoverTarget::AddFolder);
+        let folder_border = if is_creating_folder {
+            accent.opacity(0.75)
+        } else if is_add_hovered {
+            icon_color.opacity(0.32)
+        } else {
+            default_border
+        };
+        let mut folder_inner_slot = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
+            .justify_end()
+            .overflow_hidden();
+        if let Some(folder_input) = self.create_folder_input {
+            folder_inner_slot = folder_inner_slot.child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .w(px(FOLDER_PILL_WIDTH - CONTROL_BTN_SIZE))
+                    .h_full()
+                    .child(
+                        div().flex_shrink_0().pl(px(5.0)).child(self.render_clear_button(
+                            "btn-folder-clear",
+                            ControlBarEvent::FolderInputClear,
+                        )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .px(px(2.0))
+                            .child(folder_input.clone()),
+                    ),
+            );
+        }
+        let mut folder_box = div()
+            .id("folder-input-box")
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(px(CONTROL_BTN_SIZE))
+            .rounded_full()
+            .border_1()
+            .border_color(folder_border)
+            .bg(self.theme.card_bg)
+            .overflow_hidden()
+            .child(folder_inner_slot)
+            .child(self.render_cap_button(
+                "btn-add-folder",
+                ControlHoverTarget::AddFolder,
+                if is_creating_folder {
+                    icons::CHECK
+                } else {
+                    icons::PLUS
+                },
+                icon_color,
+                is_creating_folder,
+                ControlBarEvent::AddFolderClick,
+            ));
+        if is_creating_folder {
+            folder_box = folder_box.on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation();
+            });
+        }
+        let add_folder_area = folder_box
+            .with_spring(
+                "folder-pill-expand",
+                SpringAnimation::new(HOVER_SPRING).to(if is_creating_folder {
+                    FOLDER_PILL_WIDTH
+                } else {
+                    CONTROL_BTN_SIZE
+                }),
+                |el, w| el.w(px(w.max(CONTROL_BTN_SIZE))),
+            )
+            .into_any_element();
+
+        let more_btn = self.render_circle_button(
             "btn-more",
             ControlHoverTarget::More,
             icons::MORE_HORIZONTAL,
             icon_color,
-            32.0,
             false,
-            None,
+            Some(ControlBarEvent::MoreClick),
         );
 
-        let mut bar = div()
+        div()
             .flex()
             .size_full()
             .items_center()
             .gap(px(10.0))
             .px(px(layout::SIDE_PADDING))
-            .child(search_btn);
-
-        if self.search_mode != SearchMode::Closed {
-            bar = bar.child(self.render_inline_input_box(
-                "search-input-box",
-                SEARCH_INPUT_WIDTH,
-                self.search_input,
-            ));
-        }
-
-        bar = bar.child(pills);
-
-        if let Some(folder_input) = self.create_folder_input {
-            bar = bar.child(self.render_inline_input_box(
-                "folder-input-box",
-                FOLDER_INPUT_WIDTH,
-                folder_input,
-            ));
-        }
-
-        bar.child(
-            div()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(4.0))
-                .child(add_btn)
-                .child(more_btn),
-        )
-        .into_any_element()
+            .child(search_area)
+            .child(pills)
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(add_folder_area)
+                    .child(more_btn),
+            )
+            .into_any_element()
     }
 }

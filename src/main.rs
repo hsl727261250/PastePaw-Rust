@@ -174,10 +174,16 @@ fn main() -> ExitCode {
 
                             if !closed_existing {
                                 let store = history_store.clone();
+                                let open_settings_tx = settings_tx.clone();
+                                let on_open_settings = Arc::new(move || {
+                                    let _ = open_settings_tx.try_send(ShellEvent::OpenSettings);
+                                });
                                 let task = cx.update(|cx| {
                                     let options = window_shell::window_options(cx);
                                     cx.open_window(options, |window, cx| {
-                                        cx.new(|cx| MainView::new(store, window, cx))
+                                        cx.new(|cx| {
+                                            MainView::new(store, on_open_settings, window, cx)
+                                        })
                                     })
                                 });
                                 match task.await {

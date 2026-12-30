@@ -73,6 +73,7 @@ pub struct MainView {
     folder_input: Entity<TextInput>,
     overlay: ActiveOverlay,
     theme: ThemeTokens,
+    on_open_settings: Arc<dyn Fn() + 'static>,
     focus_handle: FocusHandle,
     was_active: bool,
     _activation_subscription: Subscription,
@@ -86,6 +87,7 @@ pub struct MainView {
 impl MainView {
     pub fn new(
         store: Entity<HistoryStore>,
+        on_open_settings: Arc<dyn Fn() + 'static>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -96,7 +98,11 @@ impl MainView {
         let s = crate::ui::i18n::strings();
         let search_placeholder = s.history_search_placeholder.clone();
         let folder_placeholder = s.history_folder_new_placeholder.clone();
-        let search_input = cx.new(|cx| TextInput::new(search_placeholder, theme, cx));
+        let search_input = cx.new(|cx| {
+            let mut input = TextInput::new(search_placeholder, theme, cx);
+            input.set_borderless(true);
+            input
+        });
         let folder_input = cx.new(|cx| TextInput::new(folder_placeholder, theme, cx));
 
         let weak_view = cx.weak_entity();
@@ -201,6 +207,7 @@ impl MainView {
             folder_input,
             overlay: ActiveOverlay::None,
             theme,
+            on_open_settings,
             focus_handle,
             was_active,
             _activation_subscription: activation_subscription,
@@ -467,7 +474,7 @@ impl MainView {
         self.folder_input_mode = Some(FolderInputMode::Create);
         let placeholder = crate::ui::i18n::strings().history_folder_new_placeholder.clone();
         self.folder_input.update(cx, |input, cx| {
-            input.set_borderless(false);
+            input.set_borderless(true);
             input.set_auto_width(None);
             input.set_text_color(None);
             input.set_font_weight(None);
@@ -665,6 +672,16 @@ impl MainView {
                 self.set_hovered(HoveredTarget::Control(target), hovered, cx);
             }
             ControlBarEvent::SearchClick => self.handle_search_button_click(window, cx),
+            ControlBarEvent::SearchInputClear => {
+                if self.search_input.read(cx).text().trim().is_empty() {
+                    self.close_search(window, cx);
+                } else {
+                    self.search_input.update(cx, |input, cx| {
+                        input.clear(window, cx);
+                        input.focus(window, cx);
+                    });
+                }
+            }
             ControlBarEvent::FolderClick(target) => self.switch_partition(target, window, cx),
             ControlBarEvent::FolderContextMenu(folder_id, position) => {
                 self.open_folder_menu(folder_id, position, window, cx);
@@ -677,9 +694,25 @@ impl MainView {
                     self.open_create_folder(window, cx);
                 }
             }
+            ControlBarEvent::FolderInputClear => {
+                if self.folder_input.read(cx).text().trim().is_empty() {
+                    self.close_folder_input(window, cx);
+                } else {
+                    self.folder_input.update(cx, |input, cx| {
+                        input.clear(window, cx);
+                        input.focus(window, cx);
+                    });
+                }
+            }
             ControlBarEvent::FolderInputConfirm => {
                 let name = self.folder_input.read(cx).text().to_string();
                 self.submit_folder_input(name, window, cx);
+            }
+            ControlBarEvent::MoreClick => {
+                self.discard_active_inputs(false, window, cx);
+                self.was_active = false;
+                window.remove_window();
+                (self.on_open_settings)();
             }
         }
     }
