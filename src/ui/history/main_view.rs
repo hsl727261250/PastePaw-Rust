@@ -929,6 +929,16 @@ impl MainView {
                 }
                 self.paste_clip(&clip_id, window, cx);
             }
+            ClipCardEvent::TogglePin(clip_id) => {
+                self.discard_active_inputs(true, window, cx);
+                let Some(next_pinned) = self.clip_list.find(&clip_id).map(|entry| !entry.clip.pinned)
+                else {
+                    return;
+                };
+                if self.set_clip_pinned(clip_id, next_pinned, cx) {
+                    cx.notify();
+                }
+            }
             ClipCardEvent::Copy(clip_id) => {
                 self.discard_active_inputs(true, window, cx);
                 self.copy_clip_with_feedback(clip_id, cx);
@@ -973,30 +983,7 @@ impl MainView {
                         return;
                     }
                     MenuAction::Pin => {
-                        let partition = self.selected_partition.clone();
-                        let clip_id = menu.clip_id;
-                        let next_pinned = !menu.clip_pinned;
-                        let updated = self
-                            .store
-                            .update(cx, |store, _| {
-                                store.set_pinned(
-                                    &partition,
-                                    &clip_id,
-                                    next_pinned,
-                                    TimestampMs::now(),
-                                )
-                            });
-                        match updated {
-                            Ok(true) => self.refresh_from_store(None, cx),
-                            Ok(false) => {}
-                            Err(err) => {
-                                tracing::error!(
-                                    clip_id = %clip_id.0,
-                                    error = %err,
-                                    "failed to update pin state for clip"
-                                );
-                            }
-                        }
+                        self.set_clip_pinned(menu.clip_id, !menu.clip_pinned, cx);
                     }
                     MenuAction::MoveTo(target_group_id) => {
                         let removed_index = self.clip_list.index_of(&menu.clip_id);
@@ -1090,6 +1077,41 @@ impl MainView {
                         cx.notify();
                     }
                 }
+            }
+        }
+    }
+
+    fn set_clip_pinned(
+        &mut self,
+        clip_id: ClipId,
+        next_pinned: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let partition = self.selected_partition.clone();
+        let old_index = self.clip_list.index_of(&clip_id);
+        let updated = self.store.update(cx, |store, _| {
+            store.set_pinned(&partition, &clip_id, next_pinned, TimestampMs::now())
+        });
+        match updated {
+            Ok(true) => {
+                self.refresh_from_store(None, cx);
+                // Reordering moved the card away from the pointer (or off-screen), so drop stale
+                // hover state; if it stayed at the same slot, keep hover intact.
+                if self.hovered_target.as_ref() == Some(&HoveredTarget::Clip(clip_id.clone()))
+                    && self.clip_list.index_of(&clip_id) != old_index
+                {
+                    self.hovered_target = None;
+                }
+                true
+            }
+            Ok(false) => false,
+            Err(err) => {
+                tracing::error!(
+                    clip_id = %clip_id.0,
+                    error = %err,
+                    "failed to update pin state for clip"
+                );
+                false
             }
         }
     }

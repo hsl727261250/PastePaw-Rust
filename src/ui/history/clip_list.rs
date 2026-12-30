@@ -293,7 +293,6 @@ impl<'a> ClipList<'a> {
             let is_copied = self.copied_clip_id == Some(&entry.clip.id);
             visible_row = visible_row.child(
                 ClipCard {
-                    index,
                     entry,
                     is_selected,
                     is_hovered,

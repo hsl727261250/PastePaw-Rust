@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AnimationExt, AnyElement, App, BoxShadow, FontWeight, Hsla, MouseButton, ObjectFit, Pixels,
-    Point, SpringAnimation, SpringConfig, Window, div, img, linear_color_stop, linear_gradient,
-    prelude::*, px, rgba, svg,
+    AnimationExt, AnyElement, App, BoxShadow, ElementId, FontWeight, Hsla, MouseButton, ObjectFit,
+    Pixels, Point, SharedString, SpringAnimation, SpringConfig, Window, div, img,
+    linear_color_stop, linear_gradient, prelude::*, px, rgba, svg,
 };
 
 use crate::core::{Clip, ClipId, ClipKind};
@@ -51,6 +51,7 @@ impl ClipEntry {
 pub enum ClipCardEvent {
     Hover(ClipId, bool),
     Click(ClipId),
+    TogglePin(ClipId),
     Copy(ClipId),
     ContextMenu(ClipId, ClipKind, Point<Pixels>),
 }
@@ -59,7 +60,6 @@ pub type ClipCardEventCallback = Arc<dyn Fn(ClipCardEvent, &mut Window, &mut App
 
 /// PastePaw-style light clip card with exact inner corner radii and spring hover animation.
 pub struct ClipCard<'a> {
-    pub index: usize,
     pub entry: &'a ClipEntry,
     pub is_selected: bool,
     pub is_hovered: bool,
@@ -147,41 +147,49 @@ impl<'a> ClipCard<'a> {
             }
         };
 
-        let copy_clip_id = clip.id.clone();
-        let on_copy = self.on_event.clone();
         let is_copied = self.is_copied;
+        let actions_visible = self.is_hovered || is_copied;
+        let pin_icon = if clip.pinned {
+            icons::KEEP_OFF
+        } else {
+            icons::KEEP
+        };
         let copy_icon = if is_copied {
             icons::CHECK
         } else {
             icons::COPY
         };
 
-        let copy_button = div()
-            .id(("clip-copy-btn", self.index))
+        let pin_button = header_action_button(
+            "clip-pin-btn",
+            pin_icon,
+            header_ink,
+            header_hover_bg,
+            actions_visible,
+            clip.id.clone(),
+            self.on_event.clone(),
+            ClipCardEvent::TogglePin,
+        );
+        let copy_button = header_action_button(
+            "clip-copy-btn",
+            copy_icon,
+            header_ink,
+            header_hover_bg,
+            actions_visible,
+            clip.id.clone(),
+            self.on_event.clone(),
+            ClipCardEvent::Copy,
+        );
+
+        let header_actions = div()
             .flex()
             .flex_shrink_0()
             .items_center()
-            .justify_center()
-            .w(px(20.0))
-            .h(px(20.0))
-            .rounded_md()
-            .cursor_pointer()
-            .hover(move |style| style.bg(header_hover_bg))
-            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                cx.stop_propagation();
-            })
-            .on_click(move |_event, window, cx| {
-                cx.stop_propagation();
-                on_copy(ClipCardEvent::Copy(copy_clip_id.clone()), window, cx);
-            })
-            .child(
-                svg()
-                    .data(copy_icon)
-                    .size(px(13.0))
-                    .text_color(header_ink),
-            )
+            .gap(px(2.0))
+            .child(pin_button)
+            .child(copy_button)
             .with_spring(
-                ("clip-copy-spring", self.index),
+                "clip-actions-spring",
                 SpringAnimation::new(CARD_HOVER_SPRING).to(if is_copied { 1.0 } else { target_val }),
                 move |el, t| {
                     let opacity = if is_copied { 1.0 } else { t.clamp(0.0, 1.0) };
@@ -216,7 +224,7 @@ impl<'a> ClipCard<'a> {
                     .text_color(header_ink)
                     .child(app_title),
             )
-            .child(copy_button);
+            .child(header_actions);
 
         let card_bg = if clip.pinned {
             self.theme.pinned_card_bg
@@ -305,7 +313,7 @@ impl<'a> ClipCard<'a> {
         let is_selected = self.is_selected;
 
         let card_visual = div()
-            .id(("clip-card-visual", self.index))
+            .id("clip-card-visual")
             .relative()
             .flex()
             .flex_col()
@@ -317,7 +325,7 @@ impl<'a> ClipCard<'a> {
             .child(header)
             .child(body)
             .with_spring(
-                ("clip-card-spring", self.index),
+                "clip-card-spring",
                 SpringAnimation::new(CARD_HOVER_SPRING).to(target_val),
                 move |el, t| {
                     let t_clamped = t.clamp(0.0, 1.0);
@@ -366,9 +374,15 @@ impl<'a> ClipCard<'a> {
         let on_click = self.on_event.clone();
         let on_context_menu = self.on_event;
 
+        // Key the slot by clip ID (not list index) so GPUI re-evaluates hover state
+        // when reordering or shifting swaps a different clip under a stationary pointer.
+        let slot_id = (
+            ElementId::from("clip-card-slot"),
+            SharedString::from(clip_id.0.clone()),
+        );
         // Keep the hover hitbox stationary so lifting the inner card never flickers at the bottom edge.
         div()
-            .id(("clip-card-slot", self.index))
+            .id(slot_id)
             .w(px(layout::CARD_WIDTH))
             .h_full()
             .flex_shrink_0()
@@ -394,4 +408,43 @@ impl<'a> ClipCard<'a> {
             .child(card_visual)
             .into_any_element()
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn header_action_button(
+    id: &'static str,
+    icon: &'static [u8],
+    ink: gpui::Rgba,
+    hover_bg: gpui::Rgba,
+    interactive: bool,
+    clip_id: ClipId,
+    on_event: ClipCardEventCallback,
+    event_fn: fn(ClipId) -> ClipCardEvent,
+) -> AnyElement {
+    let mut btn = div()
+        .id(id)
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .w(px(20.0))
+        .h(px(20.0))
+        .rounded_md()
+        .child(svg().data(icon).size(px(13.0)).text_color(ink));
+
+    // Only intercept clicks while visible so hidden slots pass through as card paste clicks.
+    if interactive {
+        btn = btn
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation();
+            })
+            .on_click(move |_event, window, cx| {
+                cx.stop_propagation();
+                on_event(event_fn(clip_id.clone()), window, cx);
+            });
+    }
+
+    btn.into_any_element()
 }
