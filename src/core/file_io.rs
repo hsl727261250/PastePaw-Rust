@@ -53,6 +53,14 @@ impl HistoryPaths {
         self.images_dir().join(hash.image_filename())
     }
 
+    pub fn thumbs_dir(&self) -> PathBuf {
+        self.root.join("thumbs")
+    }
+
+    pub fn thumb_file(&self, hash: &ContentHash) -> PathBuf {
+        self.thumbs_dir().join(hash.image_filename())
+    }
+
     pub fn image_path_from_rel(&self, rel_path: &str) -> PathBuf {
         self.root.join(rel_path)
     }

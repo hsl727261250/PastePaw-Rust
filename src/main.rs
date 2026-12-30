@@ -287,55 +287,81 @@ fn main() -> ExitCode {
                             }
                         }
                         ShellEvent::ClipboardCaptured(event) => {
-                            history_store.update(cx, |store, cx| match event.payload {
-                                ClipboardPayload::Text(content) => {
-                                    let bytes = content.len();
-                                    let chars = content.chars().count();
-                                    let source_app = event.source_app;
-                                    let clip_id = store.add_text(
-                                        content,
-                                        source_app.clone(),
-                                        event.created_at,
-                                    );
-                                    tracing::info!(
-                                        clip_id = %clip_id.0,
-                                        kind = "text",
-                                        bytes,
-                                        chars,
-                                        source_app = %source_app,
-                                        "clipboard clip captured"
-                                    );
-                                    cx.notify();
-                                }
-                                ClipboardPayload::ImagePng(png_bytes) => {
-                                    let bytes = png_bytes.len();
-                                    let source_app = event.source_app;
-                                    match store.add_image(
-                                        &png_bytes,
-                                        source_app.clone(),
-                                        event.created_at,
-                                    ) {
-                                        Ok(clip_id) => {
-                                            tracing::info!(
-                                                clip_id = %clip_id.0,
-                                                kind = "image",
-                                                bytes,
-                                                source_app = %source_app,
-                                                "clipboard clip captured"
-                                            );
-                                            cx.notify();
-                                        }
-                                        Err(err) => {
-                                            tracing::error!(
-                                                bytes,
-                                                source_app = %source_app,
-                                                error = %err,
-                                                "failed to persist captured clipboard image"
-                                            );
+                            let thumb_job =
+                                history_store.update(cx, |store, cx| match event.payload {
+                                    ClipboardPayload::Text(content) => {
+                                        let bytes = content.len();
+                                        let chars = content.chars().count();
+                                        let source_app = event.source_app;
+                                        let clip_id = store.add_text(
+                                            content,
+                                            source_app.clone(),
+                                            event.created_at,
+                                        );
+                                        tracing::info!(
+                                            clip_id = %clip_id.0,
+                                            kind = "text",
+                                            bytes,
+                                            chars,
+                                            source_app = %source_app,
+                                            "clipboard clip captured"
+                                        );
+                                        cx.notify();
+                                        None
+                                    }
+                                    ClipboardPayload::ImagePng(png_bytes) => {
+                                        let bytes = png_bytes.len();
+                                        let source_app = event.source_app;
+                                        match store.add_image(
+                                            &png_bytes,
+                                            source_app.clone(),
+                                            event.created_at,
+                                        ) {
+                                            Ok(clip_id) => {
+                                                let hash =
+                                                    pastepaw_rust::core::ContentHash::from_bytes(
+                                                        &png_bytes,
+                                                    );
+                                                let paths = store.paths().clone();
+                                                tracing::info!(
+                                                    clip_id = %clip_id.0,
+                                                    kind = "image",
+                                                    bytes,
+                                                    source_app = %source_app,
+                                                    "clipboard clip captured"
+                                                );
+                                                cx.notify();
+                                                Some((paths, hash))
+                                            }
+                                            Err(err) => {
+                                                tracing::error!(
+                                                    bytes,
+                                                    source_app = %source_app,
+                                                    error = %err,
+                                                    "failed to persist captured clipboard image"
+                                                );
+                                                None
+                                            }
                                         }
                                     }
-                                }
-                            });
+                                });
+                            if let Some((paths, hash)) = thumb_job {
+                                cx.background_executor()
+                                    .spawn(async move {
+                                        if let Err(err) =
+                                            pastepaw_rust::core::file_io::image::ensure_thumbnail(
+                                                &paths, &hash,
+                                            )
+                                        {
+                                            tracing::warn!(
+                                                hash = hash.0.get(..8).unwrap_or(&hash.0),
+                                                error = %err,
+                                                "failed to pre-generate image thumbnail"
+                                            );
+                                        }
+                                    })
+                                    .detach();
+                            }
                         }
                         ShellEvent::Quit => {
                             tracing::info!("quit requested");

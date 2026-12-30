@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,8 +9,9 @@ use gpui::{
 };
 
 use crate::core::clipboard::{self, WriteOutcome};
+use crate::core::file_io::image::{self as image_io, PreviewImage};
 use crate::core::{
-    ClipId, ClipKind, GroupError, GroupId, HistoryStore, MAX_GROUPS, PartitionTarget,
+    ClipId, ClipKind, ContentHash, GroupError, GroupId, HistoryStore, MAX_GROUPS, PartitionTarget,
     TimestampMs,
 };
 use crate::ui::ai::AiPanel;
@@ -85,6 +87,9 @@ pub struct MainView {
     group_hint_generation: u64,
     overlay: ActiveOverlay,
     theme: ThemeTokens,
+    small_images: HashSet<ContentHash>,
+    pending_thumbs: HashSet<ContentHash>,
+    failed_thumbs: HashSet<ContentHash>,
     on_open_settings: Arc<dyn Fn() + 'static>,
     focus_handle: FocusHandle,
     was_active: bool,
@@ -228,6 +233,9 @@ impl MainView {
             group_hint_generation: 0,
             overlay: ActiveOverlay::None,
             theme,
+            small_images: HashSet::new(),
+            pending_thumbs: HashSet::new(),
+            failed_thumbs: HashSet::new(),
             on_open_settings,
             focus_handle,
             was_active,
@@ -284,16 +292,48 @@ impl MainView {
     fn refresh_from_store(&mut self, preferred_index: Option<usize>, cx: &mut Context<Self>) {
         let partition = self.selected_partition.clone();
         let query = self.search_query.clone();
+        let small_images = &mut self.small_images;
+        let failed_thumbs = &mut self.failed_thumbs;
+        let pending_thumbs = &self.pending_thumbs;
+        let mut to_generate: Vec<ContentHash> = Vec::new();
+        let mut queued_hashes: HashSet<ContentHash> = HashSet::new();
 
-        let (groups, clips_result) = self.store.update(cx, |store, _| {
+        let (paths, groups, clips_result) = self.store.update(cx, |store, _| {
             let paths = store.paths().clone();
             let clips_result = store.search(&partition, &query).map(|refs| {
                 refs.into_iter()
                     .map(|clip| {
-                        let image_file = clip
-                            .image_path
-                            .as_deref()
-                            .map(|rel| paths.image_path_from_rel(rel));
+                        let image_file = if clip.kind == ClipKind::Image {
+                            let hash = &clip.content_hash;
+                            if small_images.contains(hash) {
+                                Some(paths.image_file(hash))
+                            } else if failed_thumbs.contains(hash) {
+                                None
+                            } else {
+                                match image_io::resolve_preview_image(&paths, hash) {
+                                    PreviewImage::Ready(path) => {
+                                        if path == paths.image_file(hash) {
+                                            small_images.insert(hash.clone());
+                                        }
+                                        Some(path)
+                                    }
+                                    PreviewImage::NeedsThumbnail => {
+                                        if !pending_thumbs.contains(hash)
+                                            && queued_hashes.insert(hash.clone())
+                                        {
+                                            to_generate.push(hash.clone());
+                                        }
+                                        None
+                                    }
+                                    PreviewImage::Unavailable => {
+                                        failed_thumbs.insert(hash.clone());
+                                        None
+                                    }
+                                }
+                            }
+                        } else {
+                            None
+                        };
                         let app_icon = icons::app_icon_for_source(&clip.source_app);
                         ClipEntry {
                             clip: clip.clone(),
@@ -319,7 +359,7 @@ impl MainView {
                     count: group.clips().map(|list| list.len()),
                 });
             }
-            (groups, clips_result)
+            (paths, groups, clips_result)
         });
 
         self.groups = groups;
@@ -358,6 +398,61 @@ impl MainView {
                 self.clip_list
                     .set_clips(Vec::new(), EmptyState::LoadError, preferred_index);
             }
+        }
+
+        if !to_generate.is_empty() {
+            self.schedule_thumbnails(paths, to_generate, cx);
+        }
+    }
+
+    fn schedule_thumbnails(
+        &mut self,
+        paths: crate::core::HistoryPaths,
+        hashes: Vec<ContentHash>,
+        cx: &mut Context<Self>,
+    ) {
+        for hash in hashes {
+            self.pending_thumbs.insert(hash.clone());
+            let bg_paths = paths.clone();
+            let check_paths = paths.clone();
+            let bg_hash = hash.clone();
+            cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { image_io::ensure_thumbnail(&bg_paths, &bg_hash) })
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    view.pending_thumbs.remove(&hash);
+                    match result {
+                        Ok(path) => {
+                            if path == check_paths.image_file(&hash) {
+                                view.small_images.insert(hash.clone());
+                            }
+                            let mut updated = false;
+                            for entry in &mut view.clip_list.clips {
+                                if entry.clip.kind == ClipKind::Image
+                                    && entry.clip.content_hash == hash
+                                {
+                                    entry.image_file = Some(path.clone());
+                                    updated = true;
+                                }
+                            }
+                            if updated {
+                                cx.notify();
+                            }
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                hash = hash.0.get(..8).unwrap_or(&hash.0),
+                                error = %err,
+                                "failed to generate image thumbnail"
+                            );
+                            view.failed_thumbs.insert(hash);
+                        }
+                    }
+                });
+            })
+            .detach();
         }
     }
 
@@ -1245,6 +1340,7 @@ impl Render for MainView {
         };
         let clip_list = ClipList {
             state: &self.clip_list,
+            viewport_width: f32::from(window.viewport_size().width),
             hovered_clip_id,
             copied_clip_id: self.copied_clip_id.as_ref(),
             on_event: on_clip_event,
