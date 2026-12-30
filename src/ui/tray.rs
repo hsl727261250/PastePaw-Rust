@@ -16,10 +16,22 @@ use crate::ui::shared::icons;
 
 pub const APP_TOOLTIP: &str = "PastePaw";
 pub const VERSION_LABEL: &str = concat!("PastePaw v", env!("CARGO_PKG_VERSION"));
-pub const MENU_LABEL_HISTORY: &str = "History Panel";
-pub const MENU_LABEL_SAVE_HISTORY: &str = "Save History";
-pub const MENU_LABEL_SETTINGS: &str = "Settings";
-pub const MENU_LABEL_QUIT: &str = "Quit";
+
+pub(super) fn menu_label_history() -> &'static str {
+    crate::ui::i18n::strings().tray_history_panel.as_ref()
+}
+
+pub(super) fn menu_label_save_history() -> &'static str {
+    crate::ui::i18n::strings().tray_save_history.as_ref()
+}
+
+pub(super) fn menu_label_settings() -> &'static str {
+    crate::ui::i18n::strings().tray_settings.as_ref()
+}
+
+pub(super) fn menu_label_quit() -> &'static str {
+    crate::ui::i18n::strings().tray_quit.as_ref()
+}
 
 pub const MENU_ID_VERSION: i32 = 1;
 pub const MENU_ID_HISTORY: i32 = 2;
@@ -58,20 +70,44 @@ pub(super) fn event_for_menu_id(id: i32) -> Option<TrayEvent> {
     }
 }
 
-/// Start the platform system tray on a dedicated background thread and return its event stream.
-pub fn spawn() -> Receiver<TrayEvent> {
+/// Control handle for refreshing the platform tray menu after runtime updates (e.g. locale changes).
+#[derive(Clone)]
+pub struct TrayHandle {
+    #[cfg(target_os = "linux")]
+    inner: linux::Handle,
+    #[cfg(target_os = "windows")]
+    inner: windows::Handle,
+}
+
+impl TrayHandle {
+    /// Notify the host desktop that menu labels may have changed.
+    pub fn refresh_menu(&self) {
+        #[cfg(target_os = "linux")]
+        self.inner.refresh_menu();
+
+        #[cfg(target_os = "windows")]
+        self.inner.refresh_menu();
+    }
+}
+
+/// Start the platform system tray on a dedicated background thread and return its event stream and handle.
+pub fn spawn() -> (Receiver<TrayEvent>, TrayHandle) {
     let (tx, rx) = async_channel::unbounded();
 
     #[cfg(target_os = "linux")]
-    linux::start(tx);
+    let handle = TrayHandle {
+        inner: linux::start(tx),
+    };
 
     #[cfg(target_os = "windows")]
-    windows::start(tx);
+    let handle = TrayHandle {
+        inner: windows::start(tx),
+    };
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
 
-    rx
+    (rx, handle)
 }
 
 #[cfg(test)]

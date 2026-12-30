@@ -41,19 +41,21 @@ pub enum AiAnalyzePreset {
 impl AiAnalyzePreset {
     pub const ALL: [Self; 3] = [Self::Explain, Self::Translate, Self::More];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> SharedString {
+        let s = crate::ui::i18n::strings();
         match self {
-            Self::Explain => "Explain",
-            Self::Translate => "Translate",
-            Self::More => "More",
+            Self::Explain => s.history_menu_ai_explain.clone(),
+            Self::Translate => s.history_menu_ai_translate.clone(),
+            Self::More => s.history_menu_ai_more.clone(),
         }
     }
 
-    pub const fn prompt(self) -> &'static str {
+    pub fn prompt(self) -> String {
+        let s = crate::ui::i18n::strings();
         match self {
-            Self::Explain => "Explain",
-            Self::Translate => "Translate",
-            Self::More => "",
+            Self::Explain => s.history_menu_ai_explain.to_string(),
+            Self::Translate => s.history_menu_ai_translate.to_string(),
+            Self::More => String::new(),
         }
     }
 }
@@ -417,17 +419,18 @@ impl<'a> ClipContextMenu<'a> {
             on_dismiss(ClipMenuEvent::Dismiss, window, cx);
         });
 
+        let s = crate::ui::i18n::strings();
         let pin_label = if self.state.clip_pinned {
-            "Unpin"
+            s.history_menu_unpin.clone()
         } else {
-            "Pin"
+            s.history_menu_pin.clone()
         };
 
         let main_menu = render_menu_surface("clip-context-menu", MENU_WIDTH, self.theme)
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "ctx-menu-copy".into(),
-                    label: "Copy".into(),
+                    label: s.history_menu_copy.clone(),
                     enabled: true,
                     danger: false,
                     has_submenu: false,
@@ -442,7 +445,7 @@ impl<'a> ClipContextMenu<'a> {
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "ctx-menu-pin".into(),
-                    label: pin_label.into(),
+                    label: pin_label,
                     enabled: true,
                     danger: false,
                     has_submenu: false,
@@ -457,7 +460,7 @@ impl<'a> ClipContextMenu<'a> {
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "ctx-menu-move-to".into(),
-                    label: "Move to".into(),
+                    label: s.history_menu_move_to.clone(),
                     enabled: move_enabled,
                     danger: false,
                     has_submenu: true,
@@ -478,7 +481,7 @@ impl<'a> ClipContextMenu<'a> {
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "ctx-menu-ai-analyze".into(),
-                    label: "AI Analyze".into(),
+                    label: s.history_menu_ai_analyze.clone(),
                     enabled: text_enabled,
                     danger: false,
                     has_submenu: true,
@@ -499,7 +502,7 @@ impl<'a> ClipContextMenu<'a> {
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "ctx-menu-delete".into(),
-                    label: "Delete".into(),
+                    label: s.history_menu_delete.clone(),
                     enabled: true,
                     danger: true,
                     has_submenu: false,
@@ -582,7 +585,7 @@ impl<'a> ClipContextMenu<'a> {
                     submenu = submenu.child(render_menu_item(
                         MenuItemSpec {
                             id: id.into(),
-                            label: preset.label().into(),
+                            label: preset.label(),
                             enabled: true,
                             danger: false,
                             has_submenu: false,
@@ -639,11 +642,12 @@ impl<'a> FolderContextMenu<'a> {
         let on_rename = self.on_event.clone();
         let on_delete = self.on_event;
 
+        let s = crate::ui::i18n::strings();
         let menu = render_menu_surface("folder-context-menu", FOLDER_MENU_WIDTH, self.theme)
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "folder-ctx-rename".into(),
-                    label: "Rename".into(),
+                    label: s.history_menu_rename.clone(),
                     enabled: true,
                     danger: false,
                     has_submenu: false,
@@ -658,7 +662,7 @@ impl<'a> FolderContextMenu<'a> {
             .child(render_menu_item(
                 MenuItemSpec {
                     id: "folder-ctx-delete".into(),
-                    label: "Delete".into(),
+                    label: s.history_menu_delete.clone(),
                     enabled: true,
                     danger: true,
                     has_submenu: false,

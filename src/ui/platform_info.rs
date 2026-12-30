@@ -59,7 +59,7 @@ impl PlatformInfo {
         if details.is_empty()
             && let Some(build) = &self.build
         {
-            details.push(format!("Build {build}"));
+            details.push(crate::ui::i18n::strings().platform_build(build));
         }
 
         let secondary = (!details.is_empty()).then(|| details.join(" · "));

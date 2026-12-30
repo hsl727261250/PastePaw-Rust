@@ -6,7 +6,7 @@ use gpui::{
     px, size,
 };
 
-use super::{APP_ID, NOTICE_APP_ID, SETTINGS_APP_ID, SETTINGS_TITLE};
+use super::{APP_ID, NOTICE_APP_ID, SETTINGS_APP_ID, settings_title};
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
 
@@ -54,7 +54,7 @@ pub(super) fn window_options(display_id: Option<DisplayId>, cx: &App) -> WindowO
 
 fn centered_window_options(
     app_id: &'static str,
-    title: &'static str,
+    title: &str,
     width: f32,
     height: f32,
     min_size: Option<(f32, f32)>,
@@ -65,7 +65,7 @@ fn centered_window_options(
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
+            title: Some(title.to_owned().into()),
             ..Default::default()
         }),
         window_background: WindowBackgroundAppearance::Opaque,
@@ -79,7 +79,7 @@ fn centered_window_options(
 pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
     centered_window_options(
         SETTINGS_APP_ID,
-        SETTINGS_TITLE,
+        settings_title(),
         layout::SETTINGS_WIDTH,
         layout::SETTINGS_HEIGHT,
         Some((layout::SETTINGS_MIN_WIDTH, layout::SETTINGS_MIN_HEIGHT)),

@@ -9,8 +9,10 @@
 pub mod clip;
 pub mod clipboard;
 pub mod file_io;
+pub mod file_sync;
 pub mod folder;
 pub mod search;
+pub mod settings;
 
 use std::collections::HashSet;
 use std::io::{self, ErrorKind};
@@ -19,6 +21,7 @@ pub use clip::{Clip, ClipId, ClipKind, ClipList, ContentHash, DEFAULT_MAX_UNPINN
 pub use file_io::HistoryPaths;
 pub use folder::{Folder, FolderId, FolderMeta};
 pub use search::{SearchEntry, SearchIndex};
+pub use settings::AppSettings;
 
 /// Selects either the built-in `Default History` or one user-created `Folder`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -445,7 +448,7 @@ impl HistoryStore {
                         }
                     }
                 }
-                if let Err(err) = file_io::remove_file_if_exists(&path) {
+                if let Err(err) = file_sync::remove_if_exists(&path) {
                     self.pending_deleted_folders
                         .extend_from_slice(&pending_folders[pos..]);
                     return Err(err);

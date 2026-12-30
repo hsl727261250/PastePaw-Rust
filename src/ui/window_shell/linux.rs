@@ -6,7 +6,7 @@ use gpui::{
     WindowDecorations, WindowOptions, div, img, point, prelude::*, px, size, svg,
 };
 
-use super::{APP_ID, NOTICE_APP_ID, SETTINGS_APP_ID, SETTINGS_TITLE};
+use super::{APP_ID, NOTICE_APP_ID, SETTINGS_APP_ID, settings_title};
 use crate::ui::shared::icons;
 use crate::ui::shared::layout;
 use crate::ui::shared::theme::ThemeTokens;
@@ -51,7 +51,7 @@ pub(super) fn window_options(work_area: Option<Bounds<Pixels>>, cx: &App) -> Win
 
 fn centered_window_options(
     app_id: &'static str,
-    title: &'static str,
+    title: &str,
     width: f32,
     height: f32,
     min_size: Option<(f32, f32)>,
@@ -62,7 +62,7 @@ fn centered_window_options(
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
+            title: Some(title.to_owned().into()),
             ..Default::default()
         }),
         window_decorations: Some(WindowDecorations::Client),
@@ -77,7 +77,7 @@ fn centered_window_options(
 pub(super) fn settings_window_options(cx: &App) -> WindowOptions {
     centered_window_options(
         SETTINGS_APP_ID,
-        SETTINGS_TITLE,
+        settings_title(),
         layout::SETTINGS_WIDTH,
         layout::SETTINGS_HEIGHT,
         Some((layout::SETTINGS_MIN_WIDTH, layout::SETTINGS_MIN_HEIGHT)),
@@ -237,7 +237,7 @@ fn add_resize_handles(root: Div) -> Div {
 /// Ubuntu 26.04+ GNOME Wayland lacks server-side decorations, so add a client-side
 /// header bar with window controls, titlebar interactions, and edge resize handles.
 fn frame_titled_window(
-    title: &'static str,
+    title: &str,
     id_prefix: &'static str,
     content: Div,
     app_icon: Arc<Image>,
@@ -319,7 +319,7 @@ fn frame_titled_window(
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_primary)
-                .child(title),
+                .child(title.to_owned()),
         );
 
     if can_open_menu {
@@ -370,7 +370,7 @@ pub(super) fn frame_settings(
     theme: ThemeTokens,
     window: &Window,
 ) -> Div {
-    frame_titled_window(SETTINGS_TITLE, "settings", content, app_icon, theme, Some(window))
+    frame_titled_window(settings_title(), "settings", content, app_icon, theme, Some(window))
 }
 
 pub(super) fn frame_notice(

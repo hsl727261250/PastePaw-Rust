@@ -12,10 +12,11 @@ pub struct AiSettingsModal<'a> {
 
 impl<'a> AiSettingsModal<'a> {
     pub fn render_element(self) -> AnyElement {
+        let s = crate::ui::i18n::strings();
         let key_status = if self.has_api_key {
-            "Configured"
+            s.settings_ai_key_configured.as_ref()
         } else {
-            "Not set"
+            s.settings_ai_key_not_set.as_ref()
         };
 
         div()
@@ -32,16 +33,13 @@ impl<'a> AiSettingsModal<'a> {
                 div()
                     .text_sm()
                     .text_color(self.theme.text_primary)
-                    .child("AI Settings"),
+                    .child(s.settings_ai_modal_title.clone()),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(self.theme.text_muted)
-                    .child(format!(
-                        "Base URL: {}  |  Model: {}  |  API Key: {}",
-                        self.base_url, self.model, key_status
-                    )),
+                    .child(s.settings_ai_modal_summary(self.base_url, self.model, key_status)),
             )
             .into_any_element()
     }

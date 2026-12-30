@@ -3,6 +3,7 @@
 pub mod ai;
 pub mod history;
 pub mod hotkey;
+pub mod i18n;
 pub mod paste;
 pub mod platform_info;
 pub mod settings;

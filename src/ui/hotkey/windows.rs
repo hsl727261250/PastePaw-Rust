@@ -248,11 +248,7 @@ fn ensure_registry_for_win_v() -> bool {
 
 fn prompt_restart_explorer() -> bool {
     let title = wide_null("PastePaw");
-    let text = wide_null(
-        "PastePaw updated Windows registry settings to take over Win+V \
-         (DisabledHotkeys += \"V\" and EnableClipboardHistory = 0).\n\n\
-         Restart Windows Explorer now to apply? Open File Explorer windows will close briefly.",
-    );
+    let text = wide_null(crate::ui::i18n::strings().hotkey_restart_explorer_message.as_ref());
     let result = unsafe {
         MessageBoxW(
             ptr::null_mut(),
@@ -272,10 +268,7 @@ fn warn_hotkey_occupied(force: bool) {
     WARNING_SHOWN.with(|flag| flag.set(true));
 
     let title = wide_null("PastePaw");
-    let text = wide_null(
-        "Win+V is currently occupied by another application.\n\n\
-         Close the conflicting program, then open Settings -> Hotkey and click Repair.",
-    );
+    let text = wide_null(crate::ui::i18n::strings().hotkey_occupied_message.as_ref());
     unsafe {
         MessageBoxW(
             ptr::null_mut(),

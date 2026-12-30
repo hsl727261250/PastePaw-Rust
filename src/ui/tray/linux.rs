@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -19,8 +20,8 @@ use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 use super::{
     APP_TOOLTIP, MENU_ID_HISTORY, MENU_ID_QUIT, MENU_ID_SAVE_HISTORY, MENU_ID_SEPARATOR,
-    MENU_ID_SETTINGS, MENU_ID_VERSION, MENU_LABEL_HISTORY, MENU_LABEL_QUIT,
-    MENU_LABEL_SAVE_HISTORY, MENU_LABEL_SETTINGS, TrayEvent, VERSION_LABEL, event_for_menu_id,
+    MENU_ID_SETTINGS, MENU_ID_VERSION, TrayEvent, VERSION_LABEL, event_for_menu_id,
+    menu_label_history, menu_label_quit, menu_label_save_history, menu_label_settings,
     tray_icon_png,
 };
 
@@ -151,8 +152,36 @@ impl StatusNotifierItem {
     fn scroll(&self, _delta: i32, _orientation: &str) {}
 }
 
+#[derive(Clone)]
+pub(super) struct Handle {
+    conn: Arc<Mutex<Option<Connection>>>,
+    revision: Arc<AtomicU32>,
+}
+
+impl Handle {
+    pub(super) fn refresh_menu(&self) {
+        let next_rev = self.revision.fetch_add(1, Ordering::AcqRel) + 1;
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let Some(conn) = conn else {
+            return;
+        };
+        if let Err(err) = conn.emit_signal(
+            None::<&str>,
+            MENU_PATH,
+            "com.canonical.dbusmenu",
+            "LayoutUpdated",
+            &(next_rev, 0i32),
+        ) {
+            tracing::error!(error = %err, revision = next_rev, "failed to emit DBusMenu LayoutUpdated");
+        } else {
+            tracing::debug!(revision = next_rev, "emitted DBusMenu LayoutUpdated");
+        }
+    }
+}
+
 struct DBusMenu {
     tx: Sender<TrayEvent>,
+    revision: Arc<AtomicU32>,
 }
 
 impl DBusMenu {
@@ -168,17 +197,17 @@ impl DBusMenu {
                 props.insert("visible".into(), owned_bool(true));
             }
             MENU_ID_HISTORY => {
-                props.insert("label".into(), owned_str(MENU_LABEL_HISTORY));
+                props.insert("label".into(), owned_str(menu_label_history()));
                 props.insert("enabled".into(), owned_bool(true));
                 props.insert("visible".into(), owned_bool(true));
             }
             MENU_ID_SAVE_HISTORY => {
-                props.insert("label".into(), owned_str(MENU_LABEL_SAVE_HISTORY));
+                props.insert("label".into(), owned_str(menu_label_save_history()));
                 props.insert("enabled".into(), owned_bool(true));
                 props.insert("visible".into(), owned_bool(true));
             }
             MENU_ID_SETTINGS => {
-                props.insert("label".into(), owned_str(MENU_LABEL_SETTINGS));
+                props.insert("label".into(), owned_str(menu_label_settings()));
                 props.insert("enabled".into(), owned_bool(true));
                 props.insert("visible".into(), owned_bool(true));
             }
@@ -187,7 +216,7 @@ impl DBusMenu {
                 props.insert("visible".into(), owned_bool(true));
             }
             MENU_ID_QUIT => {
-                props.insert("label".into(), owned_str(MENU_LABEL_QUIT));
+                props.insert("label".into(), owned_str(menu_label_quit()));
                 props.insert("enabled".into(), owned_bool(true));
                 props.insert("visible".into(), owned_bool(true));
             }
@@ -243,7 +272,8 @@ impl DBusMenu {
             vec![]
         };
 
-        (1, (parent_id, Self::item_props(parent_id), children))
+        let revision = self.revision.load(Ordering::Acquire);
+        (revision, (parent_id, Self::item_props(parent_id), children))
     }
 
     fn get_group_properties(
@@ -389,7 +419,11 @@ fn watch_color_scheme(conn: Connection, is_dark_panel: Arc<Mutex<bool>>) {
     }
 }
 
-fn run_tray(tx: Sender<TrayEvent>) -> zbus::Result<()> {
+fn run_tray(
+    tx: Sender<TrayEvent>,
+    conn_slot: Arc<Mutex<Option<Connection>>>,
+    revision: Arc<AtomicU32>,
+) -> zbus::Result<()> {
     let service_name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
     let dark_pixmap = decode_argb32_pixmap(tray_icon_png(true));
     let light_pixmap = decode_argb32_pixmap(tray_icon_png(false));
@@ -401,13 +435,15 @@ fn run_tray(tx: Sender<TrayEvent>) -> zbus::Result<()> {
         dark_pixmap,
         light_pixmap,
     };
-    let menu = DBusMenu { tx };
+    let menu = DBusMenu { tx, revision };
 
     let conn = ConnectionBuilder::session()?
         .name(service_name.as_str())?
         .serve_at(SNI_PATH, sni)?
         .serve_at(MENU_PATH, menu)?
         .build()?;
+
+    *conn_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(conn.clone());
 
     let initial_dark = read_is_dark_panel(&conn);
     *is_dark_panel.lock().unwrap_or_else(|e| e.into_inner()) = initial_dark;
@@ -425,12 +461,19 @@ fn run_tray(tx: Sender<TrayEvent>) -> zbus::Result<()> {
     }
 }
 
-pub(super) fn start(tx: Sender<TrayEvent>) {
+pub(super) fn start(tx: Sender<TrayEvent>) -> Handle {
+    let conn = Arc::new(Mutex::new(None));
+    let revision = Arc::new(AtomicU32::new(1));
+    let handle = Handle {
+        conn: conn.clone(),
+        revision: revision.clone(),
+    };
     let _ = thread::Builder::new()
         .name("pastepaw-tray".into())
         .spawn(move || {
-            if let Err(err) = run_tray(tx) {
+            if let Err(err) = run_tray(tx, conn, revision) {
                 tracing::error!(error = %err, "failed to start Linux system tray");
             }
         });
+    handle
 }

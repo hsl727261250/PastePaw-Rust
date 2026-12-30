@@ -34,8 +34,10 @@ pub const SETTINGS_APP_ID: &str = "pastepaw-rust-settings";
 /// Distinct identifier for startup notice dialogs so the GNOME bottom-dock extension does not hijack them.
 pub const NOTICE_APP_ID: &str = "pastepaw-rust-notice";
 
-/// Display title shared by the Settings window header and native titlebar.
-pub(super) const SETTINGS_TITLE: &str = "PastePaw 设置";
+/// Localized display title shared by the Settings window header and native titlebar.
+pub fn settings_title() -> &'static str {
+    crate::ui::i18n::strings().settings_window_title.as_ref()
+}
 
 /// Register the bottom history panel dock rule with the platform shell helper (no-op on Windows).
 pub fn register_panel() {

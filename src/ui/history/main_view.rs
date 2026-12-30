@@ -26,7 +26,6 @@ use crate::ui::shared::theme::ThemeTokens;
 use crate::ui::window_shell;
 
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(1);
-const DEFAULT_PILL_NAME: &str = "Default";
 
 /// Tracks which interactive item currently holds pointer hover focus.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,8 +86,11 @@ impl MainView {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
-        let search_input = cx.new(|cx| TextInput::new("Search clips...", theme, cx));
-        let folder_input = cx.new(|cx| TextInput::new("New folder...", theme, cx));
+        let s = crate::ui::i18n::strings();
+        let search_placeholder = s.history_search_placeholder.clone();
+        let folder_placeholder = s.history_folder_new_placeholder.clone();
+        let search_input = cx.new(|cx| TextInput::new(search_placeholder, theme, cx));
+        let folder_input = cx.new(|cx| TextInput::new(folder_placeholder, theme, cx));
 
         let weak_view = cx.weak_entity();
         search_input.update(cx, |input, _| {
@@ -178,6 +180,32 @@ impl MainView {
         view
     }
 
+    /// Update localized labels and input placeholders after a runtime locale change.
+    pub fn refresh_locale(&mut self, cx: &mut Context<Self>) {
+        let s = crate::ui::i18n::strings();
+        let search_placeholder = s.history_search_placeholder.clone();
+        self.search_input.update(cx, |input, cx| {
+            input.set_placeholder(search_placeholder, cx);
+        });
+
+        let folder_placeholder = match self.folder_input_mode {
+            Some(FolderInputMode::Rename(_)) => s.history_folder_rename_placeholder.clone(),
+            _ => s.history_folder_new_placeholder.clone(),
+        };
+        self.folder_input.update(cx, |input, cx| {
+            input.set_placeholder(folder_placeholder, cx);
+        });
+
+        let default_name = s.history_default_pill.to_string();
+        for pill in &mut self.folders {
+            if matches!(pill.target, PartitionTarget::Default) {
+                pill.name = default_name;
+                break;
+            }
+        }
+        cx.notify();
+    }
+
     fn refresh_from_store(&mut self, preferred_index: Option<usize>, cx: &mut Context<Self>) {
         let partition = self.selected_partition.clone();
         let query = self.search_query.clone();
@@ -204,7 +232,7 @@ impl MainView {
             let mut folders = Vec::with_capacity(store.folders().len() + 1);
             folders.push(FolderPill {
                 target: PartitionTarget::Default,
-                name: DEFAULT_PILL_NAME.to_string(),
+                name: crate::ui::i18n::strings().history_default_pill.to_string(),
                 count: Some(store.default_clips().len()),
             });
             for folder in store.folders() {
@@ -354,8 +382,9 @@ impl MainView {
         }
         self.search_open = false;
         self.folder_input_mode = Some(FolderInputMode::Create);
+        let placeholder = crate::ui::i18n::strings().history_folder_new_placeholder.clone();
         self.folder_input.update(cx, |input, cx| {
-            input.set_placeholder("New folder...", cx);
+            input.set_placeholder(placeholder, cx);
             input.clear(window, cx);
             input.focus(window, cx);
         });
@@ -377,8 +406,11 @@ impl MainView {
         self.menu = None;
         self.search_open = false;
         self.folder_input_mode = Some(FolderInputMode::Rename(folder_id));
+        let placeholder = crate::ui::i18n::strings()
+            .history_folder_rename_placeholder
+            .clone();
         self.folder_input.update(cx, |input, cx| {
-            input.set_placeholder("Rename folder...", cx);
+            input.set_placeholder(placeholder, cx);
             input.set_text(current_name, window, cx);
             input.select_all_text(window, cx);
             input.focus(window, cx);
@@ -624,7 +656,7 @@ impl MainView {
                     MenuAction::AiAnalyze(preset) => {
                         self.overlay = ActiveOverlay::AskAi {
                             clip_id: menu.clip_id,
-                            prompt: preset.prompt().to_string(),
+                            prompt: preset.prompt(),
                             answer: None,
                             is_loading: false,
                         };

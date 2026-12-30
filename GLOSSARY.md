@@ -60,4 +60,4 @@ _Avoid_: Focus halo, outer ring, glow
 The thin, top-rounded bar anchored to the bottom center of the selected **Pill Slot** in a slightly darkened shade of the **Folder Pill**'s color (Material Design tabs style), inset inside the pill's rounded ends rather than matching full pill width.
 _Avoid_: Underline, bottom border, highlight strip
 
-> Deferred: **Clip** editing, Rich Text (HTML/RTF), Ghost Clip, Ignored App, Retention Policy UI, automatic background saving, persisted AI annotations, multi-theme switching, i18n, updater.
+> Deferred: **Clip** editing, Rich Text (HTML/RTF), Ghost Clip, Ignored App, Retention Policy UI, automatic background saving, persisted AI annotations, multi-theme switching, updater.

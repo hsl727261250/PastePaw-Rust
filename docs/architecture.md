@@ -5,7 +5,8 @@ Rewriting `/home/hsl/project/PastePaw` (Tauri 2 + React + Windows-only, GPL-3.0)
 ## 1. Current Stage: Local History UI Wired
 
 The project implements the **GPUI UI layer**, desktop shell interactions, and local clipboard history management backed by `src/core::HistoryStore`:
-- Storage uses per-folder JSONL files and external MD5-named PNGs under `~/.pastepaw-rust/history/` (see [ADR-0001](adr/0001-jsonl-per-folder-storage.md)); `src/core/` implements clipboard history management, system clipboard monitoring (`src/core/clipboard/`), lazy folder loading, single-partition search, and manual save.
+- Storage uses per-folder JSONL files and external MD5-named PNGs under `~/.pastepaw-rust/history/` (see [ADR-0001](adr/0001-jsonl-per-folder-storage.md)); `src/core/` provides the shared atomic file read/write/sync module (`src/core/file_sync.rs`), minimal app settings (`src/core/settings.rs` at `~/.pastepaw-rust/settings.json`), clipboard history management, system clipboard monitoring (`src/core/clipboard/`), lazy folder loading, single-partition search, and manual save.
+- Localization (`zh-CN` and `en`) uses `rust-i18n` backed by `dependencies/locales/zh-CN.yml` and `dependencies/locales/en.yml` (`fallback = "en"`). Startup eagerly preloads both static `LocalizedStrings` tables in `src/ui/i18n.rs` (zero `t!()` calls or per-frame allocations on UI render paths) and resolves `settings.json` `language` first, falling back to OS locale detection (`zh*` -> `zh-CN`, else `en`); clicking **Apply** in Settings persists the choice via `file_sync`, updates the active locale atomically, and live-refreshes open GPUI windows (including window titles and placeholders) and the tray menu. Logs, GitHub diagnostics text, raw notice error details, `.desktop` entries, and GNOME extension metadata stay English.
 - `MainView` shares a single `Entity<HistoryStore>` created in `src/main.rs` (hard startup load failures display a GPUI error dialog and exit `1`) and observes it for live updates when background clipboard capture arrives. Partition switching (`Default` and lazily-loaded **Folder**s), inline single-partition search (`Ctrl+F` or search icon), clip pinning/unpinning, moving clips to custom **Folder**s, clip deletion, and **Folder** create/rename/delete run in memory and flush on tray **Save History**.
 - System clipboard capture runs automatically on launch (`src/core/clipboard/{linux,windows}.rs`), ingesting images (`image/png` on Linux; registered `PNG` or `CF_DIBV5`/`CF_DIB` encoded to PNG on Windows), file URIs (`text/uri-list` / `CF_HDROP` as `file://` URIs), and plain text (verbatim non-empty, ignoring whitespace-only text, `Image > file:// URI > text` priority, fixed 20 MiB image / 2 MiB text limits, ignoring pre-existing clipboard contents on startup and skipping sensitive-hint filtering). `source_app` is captured immediately at event time, and **Self-Paste** / `TextInput` copy-cut writes are completely suppressed.
 - **Clip** editing and AI requests are deferred.
@@ -31,8 +32,9 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
 │   ├── assets/
 │   │   ├── icons/                     # Full icon set copied from PastePaw (`src-tauri/icons`)
 │   │   └── material-symbols-rounded/  # Google Material Symbols Rounded 24px SVGs (Fill=0, wght=400, Apache-2.0)
-│   └── gnome-extension/
-│       └── pastepaw-rust@local/     # GNOME Shell 50 bottom-dock helper (matches `app_id = "pastepaw-rust"`)
+│   ├── gnome-extension/
+│   │   └── pastepaw-rust@local/     # GNOME Shell 50 bottom-dock helper (matches `app_id = "pastepaw-rust"`)
+│   └── locales/                       # `en.yml` (fallback) and `zh-CN.yml` translations (`rust-i18n`)
 ├── docs/
 │   ├── agents/                      # Skill/tracker/domain doc conventions
 │   └── architecture.md              # This document
@@ -57,7 +59,9 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
 │   │   │   └── windows.rs           # Win32 `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`)
 │   │   ├── folder.rs                # FolderId, FolderMeta, Folder (lazy load state + Option<ClipList>)
 │   │   ├── search.rs                # SearchIndex (lowercased text, trim, phrase/word memmem + bounded subsequence)
-│   │   ├── file_io.rs               # ~/.pastepaw-rust/history/ paths, atomic JSONL rewrite, immediate PNG write & orphan scan
+│   │   ├── file_sync.rs             # Shared app data dir, per-path write lock, atomic write/dir sync, bytes/JSON/JSONL I/O
+│   │   ├── settings.rs              # Persistent AppSettings (`~/.pastepaw-rust/settings.json`) built on `file_sync`
+│   │   ├── file_io.rs               # ~/.pastepaw-rust/history/ paths (domain wrappers in `file_io/` delegate to `file_sync`)
 │   │   └── file_io/
 │   ├── ui.rs
 │   └── ui/
@@ -65,10 +69,11 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
         ├── single_instance/         # Per-session single-instance lock & GPUI startup notice dialog
         │   ├── linux.rs             # `File::try_lock()` on `$XDG_RUNTIME_DIR/pastepaw-rust.lock`
         │   └── windows.rs           # Win32 `CreateMutexW` (`Local\pastepaw-rust-single-instance`)
-        ├── tray.rs                  # TrayEvent, menu labels/IDs, icon selection, `spawn()`
+        ├── tray.rs                  # TrayEvent, TrayHandle, localized menu labels/IDs, icon selection, `spawn()`
         ├── tray/                    # System tray icon + context menu context
-        │   ├── linux.rs             # Pure-Rust `zbus` StatusNotifierItem + DBusMenu + portal theme watch
+        │   ├── linux.rs             # Pure-Rust `zbus` StatusNotifierItem + DBusMenu (`LayoutUpdated` refresh) + portal theme watch
         │   └── windows.rs           # Win32 `Shell_NotifyIconW` + popup menu + `TaskbarCreated` re-add + double-click timer
+        ├── i18n.rs                  # AppLocale, preloaded `LocalizedStrings`, OS locale detection, startup init, and Apply/persist helper
         ├── hotkey.rs                # HotkeyEvent, HotkeyStatus, HotkeyHandle (`status`/`refresh_status`/`repair`/`release`), `spawn()`
         ├── hotkey/                  # Global `Win+V` / `Super+V` hotkey context
         │   ├── linux.rs             # `zbus` client for `ShellHelper.Hotkey.{RegisterHotkey,GetHotkeyStatus,HotkeyActivated,HotkeyStatusChanged}`

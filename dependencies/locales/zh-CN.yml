@@ -1,0 +1,109 @@
+tray:
+  history_panel: "历史面板"
+  save_history: "保存历史"
+  settings: "设置"
+  quit: "退出"
+
+notice:
+  already_running_heading: "PastePaw 已在运行"
+  already_running_message: "请通过系统托盘图标或按下 %{hotkey} 打开 PastePaw。"
+  lock_failed_heading: "无法启动 PastePaw"
+  lock_failed_message: "无法初始化单实例锁。"
+  history_load_failed_heading: "无法加载剪贴板历史"
+  history_load_failed_message: "无法打开 ~/.pastepaw-rust/history/。"
+  shell_helper_heading: "需要 GNOME Shell 辅助扩展"
+  shell_helper_message: "PastePaw 在 Ubuntu GNOME Wayland 上需要 pastepaw-rust@local 扩展。"
+  ok: "确定"
+
+hotkey:
+  restart_explorer_message: "PastePaw 已更新 Windows 注册表设置以接管 Win+V（DisabledHotkeys += \"V\" 且 EnableClipboardHistory = 0）。\n\n是否立即重启 Windows 资源管理器以生效？已打开的文件资源管理器窗口会短暂关闭。"
+  occupied_message: "Win+V 当前被其他应用程序占用。\n\n请关闭冲突程序，然后打开“设置 -> 快捷键”并点击修复。"
+
+platform:
+  build: "构建 %{build}"
+
+settings:
+  window_title: "PastePaw 设置"
+  section:
+    general: "常规"
+    ai: "AI 能力"
+    about: "关于"
+  theme:
+    title: "外观主题"
+    description: "选择界面配色模式"
+    light: "浅色"
+    dark: "深色"
+    system: "跟随系统"
+  language:
+    title: "界面语言"
+    description: "选择界面显示语言"
+  hotkey:
+    title: "快捷键"
+    description: "快速打开剪贴历史面板"
+    repair_tooltip: "修复快捷键"
+    status_bound: "已绑定"
+    status_checking: "检测中"
+    status_repairing: "修复中"
+    status_occupied: "未绑定/被占用"
+    status_failed: "绑定失败"
+  ai:
+    enable_title: "启用"
+    enable_description: "开启后可配置 OpenAI 兼容接口"
+    endpoint: "端点"
+    api_key: "API Key"
+    model: "模型"
+    prompt: "提示词"
+    prompt_placeholder: "请输入系统提示词…"
+    modal_title: "AI 设置"
+    modal_summary: "端点：%{base_url}  |  模型：%{model}  |  API Key：%{key_status}"
+    key_configured: "已配置"
+    key_not_set: "未设置"
+  about:
+    version_title: "版本"
+    version_description: "当前应用版本"
+    platform_title: "平台"
+    copy: "复制"
+    copied: "已复制"
+    feedback_title: "反馈"
+  footer:
+    close: "关闭"
+    apply: "应用"
+    applied: "已应用"
+
+history:
+  default_pill: "默认"
+  search_placeholder: "搜索剪贴内容…"
+  folder:
+    new_placeholder: "新建文件夹…"
+    rename_placeholder: "重命名文件夹…"
+  empty:
+    default_heading: "暂无剪贴记录"
+    default_subtitle: "复制内容到剪贴板后将显示在这里。"
+    folder_heading: "此文件夹暂无剪贴记录"
+    folder_subtitle: "当前文件夹还没有保存的剪贴记录。"
+    search_heading: "未找到匹配的剪贴记录"
+    search_subtitle: "请尝试其他搜索关键词。"
+    load_error_heading: "加载文件夹失败"
+    load_error_subtitle: "请查看 stderr 日志了解详情。"
+  card:
+    default_source: "剪贴板"
+    text_stats: "文本 (%{count} 字)"
+    image_stats: "图片 (%{kb}KB)"
+    image_fallback: "图片"
+  menu:
+    copy: "复制"
+    pin: "置顶"
+    unpin: "取消置顶"
+    move_to: "移动到"
+    ai_analyze: "AI 分析"
+    delete: "删除"
+    rename: "重命名"
+    ai_explain: "解释"
+    ai_translate: "翻译"
+    ai_more: "更多"
+
+ai:
+  title: "问 AI"
+  title_with_prompt: "问 AI：%{prompt}"
+  thinking: "思考中…"
+  placeholder: "输入问题或选择一个快捷提示。"

@@ -18,17 +18,18 @@ pub struct AiPanel<'a> {
 
 impl<'a> AiPanel<'a> {
     pub fn render_element(self) -> AnyElement {
+        let s = crate::ui::i18n::strings();
         let title = if self.prompt.is_empty() {
-            "Ask AI".to_string()
+            s.ai_title.clone()
         } else {
-            format!("Ask AI: {}", self.prompt)
+            s.ai_title_with_prompt(self.prompt).into()
         };
         let body = if self.is_loading {
-            "Thinking...".to_string()
+            s.ai_thinking.clone()
         } else {
             self.answer
-                .unwrap_or("Enter a question or pick a quick prompt.")
-                .to_string()
+                .map(|text| text.to_owned().into())
+                .unwrap_or_else(|| s.ai_placeholder.clone())
         };
 
         let hover_bg: Hsla = self.theme.border.into();

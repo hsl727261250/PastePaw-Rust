@@ -38,20 +38,24 @@ pub enum EmptyState {
 }
 
 impl EmptyState {
-    fn copy(self) -> (&'static str, &'static str) {
+    fn copy(self) -> (gpui::SharedString, gpui::SharedString) {
+        let s = crate::ui::i18n::strings();
         match self {
             Self::Default => (
-                "No clips yet",
-                "Copy something to your clipboard and it will appear here.",
+                s.history_empty_default_heading.clone(),
+                s.history_empty_default_subtitle.clone(),
             ),
             Self::Folder => (
-                "No clips in this folder",
-                "This folder currently has no saved clips.",
+                s.history_empty_folder_heading.clone(),
+                s.history_empty_folder_subtitle.clone(),
             ),
-            Self::Search => ("No matching clips", "Try a different search query."),
+            Self::Search => (
+                s.history_empty_search_heading.clone(),
+                s.history_empty_search_subtitle.clone(),
+            ),
             Self::LoadError => (
-                "Failed to load folder",
-                "Check stderr logs for details.",
+                s.history_empty_load_error_heading.clone(),
+                s.history_empty_load_error_subtitle.clone(),
             ),
         }
     }

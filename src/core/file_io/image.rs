@@ -1,14 +1,15 @@
 //! External MD5-named PNG file storage and chunked reference scanning for safe orphan cleanup.
 
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::{self, ErrorKind, Read, Write};
+use std::fs::File;
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use memchr::memmem;
 
 use crate::core::clip::ContentHash;
-use crate::core::file_io::{HistoryPaths, atomic_write, remove_file_if_exists};
+use crate::core::file_io::HistoryPaths;
+use crate::core::file_sync;
 
 const SCAN_CHUNK_SIZE: usize = 64 * 1024;
 
@@ -23,7 +24,7 @@ pub fn write_image(paths: &HistoryPaths, hash: &ContentHash, png_bytes: &[u8]) -
         );
         return Ok(target);
     }
-    atomic_write(&target, |writer| writer.write_all(png_bytes))?;
+    file_sync::write_bytes(&target, png_bytes)?;
     tracing::debug!(
         hash = hash.0.get(..8).unwrap_or(&hash.0),
         bytes = png_bytes.len(),
@@ -33,7 +34,13 @@ pub fn write_image(paths: &HistoryPaths, hash: &ContentHash, png_bytes: &[u8]) -
 }
 
 pub fn read_image(paths: &HistoryPaths, rel_path: &str) -> io::Result<Vec<u8>> {
-    fs::read(paths.image_path_from_rel(rel_path))
+    let path = paths.image_path_from_rel(rel_path);
+    file_sync::read_bytes(&path)?.ok_or_else(|| {
+        io::Error::new(
+            ErrorKind::NotFound,
+            format!("image file not found: {}", path.display()),
+        )
+    })
 }
 
 pub fn delete_image_if_exists(paths: &HistoryPaths, hash: &ContentHash) -> io::Result<()> {
@@ -41,7 +48,7 @@ pub fn delete_image_if_exists(paths: &HistoryPaths, hash: &ContentHash) -> io::R
         hash = hash.0.get(..8).unwrap_or(&hash.0),
         "removing orphan image file if present"
     );
-    remove_file_if_exists(&paths.image_file(hash))
+    file_sync::remove_if_exists(&paths.image_file(hash))
 }
 
 /// Scans raw bytes of an unloaded JSONL file for `<md5>.png` references without parsing JSON.

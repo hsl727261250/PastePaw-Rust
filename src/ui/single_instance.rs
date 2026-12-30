@@ -43,8 +43,8 @@ pub enum AcquireResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoticeSpec {
     pub title: &'static str,
-    pub heading: &'static str,
-    pub message: &'static str,
+    pub heading: String,
+    pub message: String,
     pub detail: Option<String>,
     pub is_error: bool,
 }
@@ -64,19 +64,18 @@ fn platform_hotkey_hint() -> &'static str {
     compile_error!("pastepaw-rust only supports Windows 11 26H2+ and Ubuntu 26.04+ GNOME Wayland");
 }
 
-fn already_running_message_for(hotkey: &str) -> &'static str {
-    match hotkey {
-        "Super+V" => "Use the system tray icon or press Super+V to open PastePaw.",
-        _ => "Use the system tray icon or press Win+V to open PastePaw.",
-    }
+#[cfg(test)]
+fn already_running_message_for(hotkey: &str, locale: crate::ui::i18n::AppLocale) -> String {
+    crate::ui::i18n::strings_for(locale).notice_already_running_message(hotkey)
 }
 
 /// Build notice content for a duplicate launch when an instance already holds the lock.
 pub fn already_running_notice() -> NoticeSpec {
+    let s = crate::ui::i18n::strings();
     NoticeSpec {
         title: NOTICE_TITLE,
-        heading: "PastePaw is already running",
-        message: already_running_message_for(platform_hotkey_hint()),
+        heading: s.notice_already_running_heading.to_string(),
+        message: s.notice_already_running_message(platform_hotkey_hint()),
         detail: None,
         is_error: false,
     }
@@ -84,10 +83,11 @@ pub fn already_running_notice() -> NoticeSpec {
 
 /// Build notice content when the OS single-instance lock fails to initialize.
 pub fn lock_failed_notice(error: &str) -> NoticeSpec {
+    let s = crate::ui::i18n::strings();
     NoticeSpec {
         title: NOTICE_TITLE,
-        heading: "Unable to start PastePaw",
-        message: "Could not initialize the single-instance lock.",
+        heading: s.notice_lock_failed_heading.to_string(),
+        message: s.notice_lock_failed_message.to_string(),
         detail: Some(error.to_owned()),
         is_error: true,
     }
@@ -95,10 +95,11 @@ pub fn lock_failed_notice(error: &str) -> NoticeSpec {
 
 /// Build notice content when loading the clipboard history store fails on startup.
 pub fn history_load_failed_notice(error: &str) -> NoticeSpec {
+    let s = crate::ui::i18n::strings();
     NoticeSpec {
         title: NOTICE_TITLE,
-        heading: "Unable to load clipboard history",
-        message: "Could not open ~/.pastepaw-rust/history/.",
+        heading: s.notice_history_load_failed_heading.to_string(),
+        message: s.notice_history_load_failed_message.to_string(),
         detail: Some(error.to_owned()),
         is_error: true,
     }
@@ -106,10 +107,11 @@ pub fn history_load_failed_notice(error: &str) -> NoticeSpec {
 
 /// Build notice content when the required GNOME Shell helper extension is missing or incompatible.
 pub fn shell_helper_unavailable_notice(error: &str) -> NoticeSpec {
+    let s = crate::ui::i18n::strings();
     NoticeSpec {
         title: NOTICE_TITLE,
-        heading: "GNOME Shell helper required",
-        message: "PastePaw requires the pastepaw-rust@local extension on Ubuntu GNOME Wayland.",
+        heading: s.notice_shell_helper_heading.to_string(),
+        message: s.notice_shell_helper_message.to_string(),
         detail: Some(error.to_owned()),
         is_error: true,
     }
@@ -133,7 +135,7 @@ pub fn acquire() -> AcquireResult {
 
 /// Display a standalone GPUI notice window and return once the user dismisses it.
 pub fn show_notice(spec: NoticeSpec) {
-    tracing::info!(heading = spec.heading, is_error = spec.is_error, "showing notice dialog");
+    tracing::info!(heading = %spec.heading, is_error = spec.is_error, "showing notice dialog");
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
@@ -237,13 +239,13 @@ impl Render for NoticeView {
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_primary)
-                    .child(self.spec.heading),
+                    .child(self.spec.heading.clone()),
             )
             .child(
                 div()
                     .text_sm()
                     .text_color(theme.text_muted)
-                    .child(self.spec.message),
+                    .child(self.spec.message.clone()),
             );
 
         if let Some(detail) = &self.spec.detail {
@@ -288,7 +290,7 @@ impl Render for NoticeView {
             .hover(move |style| style.bg(button_bg.opacity(0.88)))
             .active(move |style| style.bg(button_bg.opacity(0.76)))
             .on_click(|_, window, _| window.remove_window())
-            .child("OK");
+            .child(crate::ui::i18n::strings().notice_ok.clone());
 
         let content = div()
             .flex()
@@ -319,12 +321,16 @@ mod tests {
         assert_eq!(notice.detail, None);
         assert!(notice.message.contains(platform_hotkey_hint()));
         assert_eq!(
-            already_running_message_for("Super+V"),
+            already_running_message_for("Super+V", crate::ui::i18n::AppLocale::En),
             "Use the system tray icon or press Super+V to open PastePaw."
         );
         assert_eq!(
-            already_running_message_for("Win+V"),
+            already_running_message_for("Win+V", crate::ui::i18n::AppLocale::En),
             "Use the system tray icon or press Win+V to open PastePaw."
+        );
+        assert_eq!(
+            already_running_message_for("Super+V", crate::ui::i18n::AppLocale::ZhCn),
+            "请通过系统托盘图标或按下 Super+V 打开 PastePaw。"
         );
     }
 

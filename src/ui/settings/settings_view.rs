@@ -9,6 +9,7 @@ use gpui::{
 use crate::core::clipboard::{self, WriteOutcome};
 use crate::ui::history::text_input::TextInput;
 use crate::ui::hotkey::{self, HotkeyHandle, HotkeyStatus};
+use crate::ui::i18n::{self, AppLocale};
 use crate::ui::platform_info::{self, PlatformInfo};
 use crate::ui::settings::prompt_textarea::PromptTextarea;
 use crate::ui::shared::icons;
@@ -35,23 +36,18 @@ impl ThemeChoice {
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(self) -> SharedString {
+        let s = i18n::strings();
         match self {
-            Self::Light => "浅色",
-            Self::Dark => "深色",
-            Self::System => "跟随系统",
+            Self::Light => s.settings_theme_light.clone(),
+            Self::Dark => s.settings_theme_dark.clone(),
+            Self::System => s.settings_theme_system.clone(),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LanguageChoice {
-    Zh,
-    En,
-}
-
 struct TooltipLabel {
-    text: &'static str,
+    text: SharedString,
     theme: ThemeTokens,
 }
 
@@ -67,34 +63,25 @@ impl Render for TooltipLabel {
             .text_xs()
             .text_color(self.theme.text_primary)
             .shadow_sm()
-            .child(self.text)
+            .child(self.text.clone())
     }
 }
 
-impl LanguageChoice {
-    const ALL: [Self; 2] = [Self::Zh, Self::En];
-
-    fn id(self) -> &'static str {
-        match self {
-            Self::Zh => "settings-lang-zh",
-            Self::En => "settings-lang-en",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Zh => "中文",
-            Self::En => "English",
-        }
+fn locale_option_id(locale: AppLocale) -> &'static str {
+    match locale {
+        AppLocale::ZhCn => "settings-lang-zh",
+        AppLocale::En => "settings-lang-en",
     }
 }
 
-/// Single-panel standalone Settings window (UI-only preview state except hotkey status/repair).
+pub type LocaleAppliedCallback = Arc<dyn Fn() + 'static>;
+
+/// Single-panel standalone Settings window (theme/AI remain UI-only preview state; language and hotkey are live).
 pub struct SettingsView {
     app_icon: Arc<Image>,
     theme: ThemeTokens,
     selected_theme: ThemeChoice,
-    selected_language: LanguageChoice,
+    selected_language: AppLocale,
     ai_enabled: bool,
     api_key_visible: bool,
     endpoint_input: Entity<TextInput>,
@@ -103,14 +90,19 @@ pub struct SettingsView {
     prompt_input: Entity<PromptTextarea>,
     hotkey_handle: HotkeyHandle,
     hotkey_status: HotkeyStatus,
-    footer_feedback: Option<&'static str>,
+    on_locale_applied: LocaleAppliedCallback,
+    footer_feedback: Option<SharedString>,
     platform_info: &'static PlatformInfo,
     platform_copied: bool,
     platform_copy_generation: u64,
 }
 
 impl SettingsView {
-    pub fn new(hotkey_handle: HotkeyHandle, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        hotkey_handle: HotkeyHandle,
+        on_locale_applied: LocaleAppliedCallback,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let app_icon = Arc::new(Image::from_bytes(
             ImageFormat::Png,
             icons::APP_ICON_PNG.to_vec(),
@@ -135,13 +127,14 @@ impl SettingsView {
             input.set_borderless(true);
             input
         });
-        let prompt_input = cx.new(|cx| PromptTextarea::new("请输入系统提示词…", theme, cx));
+        let prompt_placeholder = i18n::strings().settings_ai_prompt_placeholder.clone();
+        let prompt_input = cx.new(|cx| PromptTextarea::new(prompt_placeholder, theme, cx));
 
         Self {
             app_icon,
             theme,
             selected_theme: ThemeChoice::System,
-            selected_language: LanguageChoice::Zh,
+            selected_language: i18n::current(),
             ai_enabled: false,
             api_key_visible: false,
             endpoint_input,
@@ -150,6 +143,7 @@ impl SettingsView {
             prompt_input,
             hotkey_handle,
             hotkey_status,
+            on_locale_applied,
             footer_feedback: None,
             platform_info: platform_info::current(),
             platform_copied: false,
@@ -175,7 +169,7 @@ impl SettingsView {
 
     fn render_section_card(
         &self,
-        title: &'static str,
+        title: impl Into<SharedString>,
         body: impl IntoElement,
     ) -> impl IntoElement {
         div()
@@ -189,7 +183,7 @@ impl SettingsView {
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(self.theme.text_muted)
-                    .child(title),
+                    .child(title.into()),
             )
             .child(
                 div()
@@ -211,8 +205,8 @@ impl SettingsView {
 
     fn render_setting_row(
         &self,
-        label: &'static str,
-        description: &'static str,
+        label: impl Into<SharedString>,
+        description: impl Into<SharedString>,
         control: AnyElement,
     ) -> impl IntoElement {
         div()
@@ -234,13 +228,13 @@ impl SettingsView {
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(self.theme.text_primary)
-                            .child(label),
+                            .child(label.into()),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(self.theme.text_muted)
-                            .child(description),
+                            .child(description.into()),
                     ),
             )
             .child(div().flex_shrink_0().child(control))
@@ -248,7 +242,7 @@ impl SettingsView {
 
     fn render_segmented_control<T: Copy + PartialEq + 'static>(
         &self,
-        options: &[(T, &'static str, &'static str)],
+        options: &[(T, &'static str, SharedString)],
         selected: T,
         on_select: impl Fn(T, &mut Self, &mut Context<Self>) + Copy + 'static,
         cx: &mut Context<Self>,
@@ -269,10 +263,11 @@ impl SettingsView {
             .bg(track_bg)
             .border_1()
             .border_color(border)
-            .children(options.iter().map(|&(value, id, label)| {
+            .children(options.iter().map(|(value, id, label)| {
+                let value = *value;
                 let is_selected = value == selected;
                 let mut btn = div()
-                    .id(id)
+                    .id(*id)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -284,7 +279,7 @@ impl SettingsView {
                     .on_click(cx.listener(move |view, _, _, cx| {
                         on_select(value, view, cx);
                     }))
-                    .child(label);
+                    .child(label.clone());
 
                 if is_selected {
                     btn = btn
@@ -362,6 +357,8 @@ impl SettingsView {
             .text_color(self.theme.text_primary)
             .child(hotkey::HOTKEY_LABEL);
 
+        let s = i18n::strings();
+        let repair_tooltip = s.settings_hotkey_repair_tooltip.clone();
         let mut repair_btn = div()
             .id("settings-repair-hotkey-btn")
             .flex()
@@ -374,11 +371,8 @@ impl SettingsView {
             .border_1()
             .border_color(self.theme.border)
             .tooltip(move |_, cx| {
-                cx.new(|_| TooltipLabel {
-                    text: "修复快捷键",
-                    theme,
-                })
-                .into()
+                let text = repair_tooltip.clone();
+                cx.new(move |_| TooltipLabel { text, theme }).into()
             })
             .child(
                 svg()
@@ -401,11 +395,20 @@ impl SettingsView {
         }
 
         let (status_color, status_text) = match self.hotkey_status {
-            HotkeyStatus::Bound => (rgb(0x16a34a), "已绑定"),
-            HotkeyStatus::Checking => (self.theme.text_muted, "检测中"),
-            HotkeyStatus::Repairing => (self.theme.accent, "修复中"),
-            HotkeyStatus::Occupied => (self.theme.pinned_accent, "未绑定/被占用"),
-            HotkeyStatus::Failed => (self.theme.danger, "绑定失败"),
+            HotkeyStatus::Bound => (rgb(0x16a34a), s.settings_hotkey_status_bound.clone()),
+            HotkeyStatus::Checking => (
+                self.theme.text_muted,
+                s.settings_hotkey_status_checking.clone(),
+            ),
+            HotkeyStatus::Repairing => (
+                self.theme.accent,
+                s.settings_hotkey_status_repairing.clone(),
+            ),
+            HotkeyStatus::Occupied => (
+                self.theme.pinned_accent,
+                s.settings_hotkey_status_occupied.clone(),
+            ),
+            HotkeyStatus::Failed => (self.theme.danger, s.settings_hotkey_status_failed.clone()),
         };
 
         let status_indicator = div()
@@ -442,20 +445,24 @@ impl SettingsView {
             .child(repair_btn)
             .into_any_element();
 
-        self.render_setting_row("快捷键", "快速打开剪贴历史面板", right_controls)
+        self.render_setting_row(
+            s.settings_hotkey_title.clone(),
+            s.settings_hotkey_description.clone(),
+            right_controls,
+        )
     }
 
-    fn render_field_label(&self, label: &'static str) -> impl IntoElement {
+    fn render_field_label(&self, label: impl Into<SharedString>) -> impl IntoElement {
         div()
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .text_color(self.theme.text_primary)
-            .child(label)
+            .child(label.into())
     }
 
     fn render_text_field(
         &self,
-        label: &'static str,
+        label: impl Into<SharedString>,
         input: &Entity<TextInput>,
         trailing: Option<AnyElement>,
         window: &Window,
@@ -531,28 +538,41 @@ impl SettingsView {
             self.theme.border.into()
         };
 
+        let s = i18n::strings();
         div()
             .flex()
             .flex_col()
             .w_full()
             .gap(px(12.0))
             .p(px(16.0))
-            .child(self.render_text_field("端点", &self.endpoint_input, None, window, cx))
             .child(self.render_text_field(
-                "API Key",
+                s.settings_ai_endpoint.clone(),
+                &self.endpoint_input,
+                None,
+                window,
+                cx,
+            ))
+            .child(self.render_text_field(
+                s.settings_ai_api_key.clone(),
                 &self.api_key_input,
                 Some(eye_button),
                 window,
                 cx,
             ))
-            .child(self.render_text_field("模型", &self.model_input, None, window, cx))
+            .child(self.render_text_field(
+                s.settings_ai_model.clone(),
+                &self.model_input,
+                None,
+                window,
+                cx,
+            ))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .w_full()
                     .gap(px(6.0))
-                    .child(self.render_field_label("提示词"))
+                    .child(self.render_field_label(s.settings_ai_prompt.clone()))
                     .child(
                         div()
                             .w_full()
@@ -614,6 +634,7 @@ impl SettingsView {
             .child(format!("v{}", platform_info::APP_VERSION))
             .into_any_element();
 
+        let s = i18n::strings();
         let (os_line, detail_line) = self.platform_info.summary_lines();
         let mut platform_details = div()
             .flex()
@@ -625,7 +646,7 @@ impl SettingsView {
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(self.theme.text_primary)
-                    .child("平台"),
+                    .child(s.settings_about_platform_title.clone()),
             )
             .child(
                 div()
@@ -647,7 +668,11 @@ impl SettingsView {
         } else {
             icons::COPY
         };
-        let copy_label = if self.platform_copied { "已复制" } else { "复制" };
+        let copy_label = if self.platform_copied {
+            s.settings_about_copied.clone()
+        } else {
+            s.settings_about_copy.clone()
+        };
         let copy_fg = if self.platform_copied {
             self.theme.accent
         } else {
@@ -726,26 +751,28 @@ impl SettingsView {
             .flex()
             .flex_col()
             .w_full()
-            .child(self.render_setting_row("版本", "当前应用版本", version_value))
+            .child(self.render_setting_row(
+                s.settings_about_version_title.clone(),
+                s.settings_about_version_description.clone(),
+                version_value,
+            ))
             .child(self.render_divider())
             .child(platform_row)
             .child(self.render_divider())
             .child(self.render_setting_row(
-                "反馈",
+                s.settings_about_feedback_title.clone(),
                 platform_info::repository_display_url(),
                 feedback_btn,
             ))
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = i18n::strings();
         let close_hover = self.theme.surface;
         let close_active: Hsla = self.theme.border.into();
         let accent: Hsla = self.theme.accent.into();
 
-        let status = self
-            .footer_feedback
-            .map(SharedString::from)
-            .unwrap_or_default();
+        let status = self.footer_feedback.clone().unwrap_or_default();
 
         let close_btn = div()
             .id("settings-footer-close")
@@ -765,7 +792,7 @@ impl SettingsView {
             .hover(move |style| style.bg(close_hover))
             .active(move |style| style.bg(close_active))
             .on_click(|_, window, _| window.remove_window())
-            .child("关闭");
+            .child(s.settings_footer_close.clone());
 
         let apply_btn = div()
             .id("settings-footer-apply")
@@ -782,11 +809,19 @@ impl SettingsView {
             .cursor_pointer()
             .hover(move |style| style.bg(accent.opacity(0.9)))
             .active(move |style| style.bg(accent.opacity(0.8)))
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.footer_feedback = Some("已应用（仅 UI 演示）");
+            .on_click(cx.listener(|view, _, window, cx| {
+                i18n::apply(view.selected_language);
+                let s = i18n::strings();
+                window.set_window_title(s.settings_window_title.as_ref());
+                let prompt_placeholder = s.settings_ai_prompt_placeholder.clone();
+                view.prompt_input.update(cx, |input, cx| {
+                    input.set_placeholder(prompt_placeholder, cx);
+                });
+                view.footer_feedback = Some(s.settings_footer_applied.clone());
+                (view.on_locale_applied)();
                 cx.notify();
             }))
-            .child("应用");
+            .child(s.settings_footer_apply.clone());
 
         div()
             .flex()
@@ -803,7 +838,7 @@ impl SettingsView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(self.theme.text_muted)
+                    .text_color(rgb(0x16a34a))
                     .child(status),
             )
             .child(
@@ -820,10 +855,10 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme_options: [(ThemeChoice, &'static str, &'static str); 3] =
+        let theme_options: [(ThemeChoice, &'static str, SharedString); 3] =
             ThemeChoice::ALL.map(|c| (c, c.id(), c.label()));
-        let lang_options: [(LanguageChoice, &'static str, &'static str); 2] =
-            LanguageChoice::ALL.map(|c| (c, c.id(), c.label()));
+        let lang_options: [(AppLocale, &'static str, SharedString); 2] = AppLocale::ALL
+            .map(|c| (c, locale_option_id(c), SharedString::from(c.display_name())));
 
         let theme_control = self.render_segmented_control(
             &theme_options,
@@ -846,20 +881,29 @@ impl Render for SettingsView {
             cx,
         );
 
+        let s = i18n::strings();
         let general_body = div()
             .flex()
             .flex_col()
             .w_full()
-            .child(self.render_setting_row("外观主题", "选择界面配色模式", theme_control))
+            .child(self.render_setting_row(
+                s.settings_theme_title.clone(),
+                s.settings_theme_description.clone(),
+                theme_control,
+            ))
             .child(self.render_divider())
-            .child(self.render_setting_row("界面语言", "选择界面显示语言", lang_control))
+            .child(self.render_setting_row(
+                s.settings_language_title.clone(),
+                s.settings_language_description.clone(),
+                lang_control,
+            ))
             .child(self.render_divider())
             .child(self.render_hotkey_section(cx));
 
         let mut ai_body = div().flex().flex_col().w_full().child(
             self.render_setting_row(
-                "启用",
-                "开启后可配置 OpenAI 兼容接口",
+                s.settings_ai_enable_title.clone(),
+                s.settings_ai_enable_description.clone(),
                 self.render_switch(self.ai_enabled, cx),
             ),
         );
@@ -882,9 +926,15 @@ impl Render for SettingsView {
                     .w_full()
                     .gap(px(16.0))
                     .p(px(20.0))
-                    .child(self.render_section_card("常规", general_body))
-                    .child(self.render_section_card("AI能力", ai_body))
-                    .child(self.render_section_card("关于", self.render_about_section(cx))),
+                    .child(self.render_section_card(
+                        s.settings_section_general.clone(),
+                        general_body,
+                    ))
+                    .child(self.render_section_card(s.settings_section_ai.clone(), ai_body))
+                    .child(self.render_section_card(
+                        s.settings_section_about.clone(),
+                        self.render_about_section(cx),
+                    )),
             );
 
         let content = div()

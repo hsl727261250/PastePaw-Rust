@@ -1,0 +1,109 @@
+tray:
+  history_panel: "History Panel"
+  save_history: "Save History"
+  settings: "Settings"
+  quit: "Quit"
+
+notice:
+  already_running_heading: "PastePaw is already running"
+  already_running_message: "Use the system tray icon or press %{hotkey} to open PastePaw."
+  lock_failed_heading: "Unable to start PastePaw"
+  lock_failed_message: "Could not initialize the single-instance lock."
+  history_load_failed_heading: "Unable to load clipboard history"
+  history_load_failed_message: "Could not open ~/.pastepaw-rust/history/."
+  shell_helper_heading: "GNOME Shell helper required"
+  shell_helper_message: "PastePaw requires the pastepaw-rust@local extension on Ubuntu GNOME Wayland."
+  ok: "OK"
+
+hotkey:
+  restart_explorer_message: "PastePaw updated Windows registry settings to take over Win+V (DisabledHotkeys += \"V\" and EnableClipboardHistory = 0).\n\nRestart Windows Explorer now to apply? Open File Explorer windows will close briefly."
+  occupied_message: "Win+V is currently occupied by another application.\n\nClose the conflicting program, then open Settings -> Hotkey and click Repair."
+
+platform:
+  build: "Build %{build}"
+
+settings:
+  window_title: "PastePaw Settings"
+  section:
+    general: "General"
+    ai: "AI"
+    about: "About"
+  theme:
+    title: "Theme"
+    description: "Choose the color theme"
+    light: "Light"
+    dark: "Dark"
+    system: "System"
+  language:
+    title: "Language"
+    description: "Choose the display language"
+  hotkey:
+    title: "Hotkey"
+    description: "Quickly open the clipboard history panel"
+    repair_tooltip: "Repair hotkey"
+    status_bound: "Bound"
+    status_checking: "Checking"
+    status_repairing: "Repairing"
+    status_occupied: "Occupied"
+    status_failed: "Failed"
+  ai:
+    enable_title: "Enable"
+    enable_description: "Configure an OpenAI-compatible endpoint"
+    endpoint: "Endpoint"
+    api_key: "API Key"
+    model: "Model"
+    prompt: "Prompt"
+    prompt_placeholder: "Enter system prompt..."
+    modal_title: "AI Settings"
+    modal_summary: "Base URL: %{base_url}  |  Model: %{model}  |  API Key: %{key_status}"
+    key_configured: "Configured"
+    key_not_set: "Not set"
+  about:
+    version_title: "Version"
+    version_description: "Current application version"
+    platform_title: "Platform"
+    copy: "Copy"
+    copied: "Copied"
+    feedback_title: "Feedback"
+  footer:
+    close: "Close"
+    apply: "Apply"
+    applied: "Applied"
+
+history:
+  default_pill: "Default"
+  search_placeholder: "Search clips..."
+  folder:
+    new_placeholder: "New folder..."
+    rename_placeholder: "Rename folder..."
+  empty:
+    default_heading: "No clips yet"
+    default_subtitle: "Copy something to your clipboard and it will appear here."
+    folder_heading: "No clips in this folder"
+    folder_subtitle: "This folder currently has no saved clips."
+    search_heading: "No matching clips"
+    search_subtitle: "Try a different search query."
+    load_error_heading: "Failed to load folder"
+    load_error_subtitle: "Check stderr logs for details."
+  card:
+    default_source: "CLIPBOARD"
+    text_stats: "Text (%{count} chars)"
+    image_stats: "Image (%{kb}KB)"
+    image_fallback: "Image"
+  menu:
+    copy: "Copy"
+    pin: "Pin"
+    unpin: "Unpin"
+    move_to: "Move to"
+    ai_analyze: "AI Analyze"
+    delete: "Delete"
+    rename: "Rename"
+    ai_explain: "Explain"
+    ai_translate: "Translate"
+    ai_more: "More"
+
+ai:
+  title: "Ask AI"
+  title_with_prompt: "Ask AI: %{prompt}"
+  thinking: "Thinking..."
+  placeholder: "Enter a question or pick a quick prompt."

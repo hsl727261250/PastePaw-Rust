@@ -5,6 +5,7 @@
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use gpui::{App, QuitMode, WindowHandle, prelude::*};
 use gpui_platform::application;
@@ -14,6 +15,7 @@ use pastepaw_rust::core::clipboard::{self, ClipboardEvent, ClipboardPayload};
 use pastepaw_rust::core::HistoryStore;
 use pastepaw_rust::ui::history::MainView;
 use pastepaw_rust::ui::hotkey::{self, HotkeyEvent, HotkeyStatus};
+use pastepaw_rust::ui::i18n;
 use pastepaw_rust::ui::settings::SettingsView;
 use pastepaw_rust::ui::single_instance::{self, AcquireResult};
 use pastepaw_rust::ui::tray::{self, TrayEvent};
@@ -23,6 +25,7 @@ enum ShellEvent {
     ToggleHistory,
     SaveHistory,
     OpenSettings,
+    LocaleChanged,
     HotkeyStatusChanged(HotkeyStatus),
     ClipboardCaptured(ClipboardEvent),
     Quit,
@@ -47,6 +50,7 @@ fn init_tracing() {
 
 fn main() -> ExitCode {
     init_tracing();
+    i18n::init();
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         os = std::env::consts::OS,
@@ -98,9 +102,10 @@ fn main() -> ExitCode {
             let history_store = cx.new(|_| history_store);
             window_shell::register_panel();
             let clipboard_events = clipboard::spawn();
-            let tray_events = tray::spawn();
+            let (tray_events, tray_handle) = tray::spawn();
             let (hotkey_events, hotkey_handle) = hotkey::spawn();
             let (tx, rx) = async_channel::unbounded();
+            let locale_tx = tx.clone();
 
             let clipboard_tx = tx.clone();
             cx.spawn(async move |_| {
@@ -219,10 +224,20 @@ fn main() -> ExitCode {
 
                             if !focused_existing {
                                 let handle_for_view = hotkey_handle.clone();
+                                let locale_tx = locale_tx.clone();
+                                let on_locale_applied = Arc::new(move || {
+                                    let _ = locale_tx.try_send(ShellEvent::LocaleChanged);
+                                });
                                 let task = cx.update(|cx| {
                                     let options = window_shell::settings_window_options(cx);
                                     cx.open_window(options, |_, cx| {
-                                        cx.new(|cx| SettingsView::new(handle_for_view, cx))
+                                        cx.new(|cx| {
+                                            SettingsView::new(
+                                                handle_for_view,
+                                                on_locale_applied,
+                                                cx,
+                                            )
+                                        })
                                     })
                                 });
                                 match task.await {
@@ -239,6 +254,15 @@ fn main() -> ExitCode {
                                 hotkey_handle.refresh_status();
                                 tracing::info!("settings window focused");
                             }
+                        }
+                        ShellEvent::LocaleChanged => {
+                            tray_handle.refresh_menu();
+                            if let Some(handle) = history_window.as_ref() {
+                                let _ = handle.update(cx, |view, _, cx| {
+                                    view.refresh_locale(cx);
+                                });
+                            }
+                            tracing::debug!("propagated locale change to tray and open history panel");
                         }
                         ShellEvent::HotkeyStatusChanged(status) => {
                             if let Some(handle) = settings_window.as_ref() {

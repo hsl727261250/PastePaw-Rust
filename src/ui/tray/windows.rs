@@ -33,8 +33,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::{
     APP_TOOLTIP, MENU_ID_HISTORY, MENU_ID_QUIT, MENU_ID_SAVE_HISTORY, MENU_ID_SEPARATOR,
-    MENU_ID_SETTINGS, MENU_ID_VERSION, MENU_LABEL_HISTORY, MENU_LABEL_QUIT,
-    MENU_LABEL_SAVE_HISTORY, MENU_LABEL_SETTINGS, TrayEvent, VERSION_LABEL, event_for_menu_id,
+    MENU_ID_SETTINGS, MENU_ID_VERSION, TrayEvent, VERSION_LABEL, event_for_menu_id,
+    menu_label_history, menu_label_quit, menu_label_save_history, menu_label_settings,
     tray_icon_png,
 };
 
@@ -199,10 +199,10 @@ unsafe fn show_context_menu(hwnd: HWND, anchor: POINT) {
     }
 
     let version = wide_null(VERSION_LABEL);
-    let history = wide_null(MENU_LABEL_HISTORY);
-    let save_history = wide_null(MENU_LABEL_SAVE_HISTORY);
-    let settings = wide_null(MENU_LABEL_SETTINGS);
-    let quit = wide_null(MENU_LABEL_QUIT);
+    let history = wide_null(menu_label_history());
+    let save_history = wide_null(menu_label_save_history());
+    let settings = wide_null(menu_label_settings());
+    let quit = wide_null(menu_label_quit());
 
     unsafe {
         AppendMenuW(hmenu, MF_STRING | MF_GRAYED, MENU_ID_VERSION as usize, version.as_ptr());
@@ -448,8 +448,16 @@ fn run_tray(tx: Sender<TrayEvent>) {
     }
 }
 
-pub(super) fn start(tx: Sender<TrayEvent>) {
+#[derive(Clone)]
+pub(super) struct Handle;
+
+impl Handle {
+    pub(super) fn refresh_menu(&self) {}
+}
+
+pub(super) fn start(tx: Sender<TrayEvent>) -> Handle {
     let _ = thread::Builder::new()
         .name("pastepaw-tray".into())
         .spawn(move || run_tray(tx));
+    Handle
 }

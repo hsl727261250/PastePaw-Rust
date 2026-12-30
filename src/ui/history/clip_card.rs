@@ -24,12 +24,24 @@ pub struct ClipEntry {
 }
 
 impl ClipEntry {
-    pub fn source_label(&self) -> &str {
+    /// Canonical source label used for deterministic header color hashing across locales.
+    pub fn raw_source_label(&self) -> &str {
         let trimmed = self.clip.source_app.trim();
         if trimmed.is_empty() {
             DEFAULT_SOURCE_LABEL
         } else {
             trimmed
+        }
+    }
+
+    pub fn display_source_label(&self) -> String {
+        let trimmed = self.clip.source_app.trim();
+        if trimmed.is_empty() {
+            crate::ui::i18n::strings()
+                .history_card_default_source
+                .to_string()
+        } else {
+            trimmed.to_owned()
         }
     }
 }
@@ -59,8 +71,8 @@ pub struct ClipCard<'a> {
 impl<'a> ClipCard<'a> {
     pub fn render_element(self) -> AnyElement {
         let clip = &self.entry.clip;
-        let source_label = self.entry.source_label();
-        let header_color = theme::app_header_color(source_label);
+        let raw_source = self.entry.raw_source_label();
+        let header_color = theme::app_header_color(raw_source);
         let is_light_header = theme::is_light_background(header_color);
         let header_ink = if is_light_header {
             self.theme.header_ink
@@ -72,16 +84,17 @@ impl<'a> ClipCard<'a> {
         } else {
             rgba(0xffffff2e)
         };
-        let app_title = source_label.to_uppercase();
+        let app_title = self.entry.display_source_label().to_uppercase();
         let border_width = if self.is_selected { 2.0 } else { 1.0 };
         let inner_radius = layout::CARD_RADIUS - border_width;
         let target_val = if self.is_hovered { 1.0_f32 } else { 0.0_f32 };
 
+        let s = crate::ui::i18n::strings();
         let footer = match clip.kind {
-            ClipKind::Text => format!("Text ({} chars)", clip.content_len),
+            ClipKind::Text => s.history_card_text_stats(clip.content_len),
             ClipKind::Image => {
                 let kb = clip.image_size_bytes.unwrap_or(0) / 1024;
-                format!("Image ({kb}KB)")
+                s.history_card_image_stats(kb)
             }
         };
 
@@ -108,7 +121,7 @@ impl<'a> ClipCard<'a> {
                         .justify_center()
                         .text_xs()
                         .text_color(self.theme.text_muted)
-                        .child("Image")
+                        .child(s.history_card_image_fallback.clone())
                         .into_any_element()
                 }
             }
