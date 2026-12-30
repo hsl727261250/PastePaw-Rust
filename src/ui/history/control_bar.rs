@@ -300,25 +300,30 @@ impl<'a> ControlBar<'a> {
                     ..base_bg
                 }
             };
+            let active_ring_color: Hsla = if is_default {
+                self.theme.pill_all_ring.into()
+            } else {
+                base_bg.opacity(0.5)
+            };
             let light_border = Hsla {
                 l: (base_bg.l + 0.16).min(0.95),
                 ..base_bg
             };
-            let base_border: Hsla = if is_active {
-                white()
-            } else if is_editing {
+            let base_border: Hsla = if is_editing {
                 if is_light_pill {
                     self.theme.header_ink.opacity(0.45).into()
                 } else {
                     white().opacity(0.85)
                 }
+            } else if is_active {
+                white().opacity(0.0)
             } else if is_default {
                 self.theme.pill_all_ring.into()
             } else {
                 white().opacity(0.0)
             };
             let hover_border = if is_active {
-                white()
+                white().opacity(0.0)
             } else if is_default {
                 light_border
             } else {
@@ -327,7 +332,6 @@ impl<'a> ControlBar<'a> {
 
             let mut button = div()
                 .id(("folder-pill-visual", index))
-                .relative()
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -335,7 +339,7 @@ impl<'a> ControlBar<'a> {
                 .pr(px(if is_editing { 10.0 } else { 20.0 }))
                 .py(px(5.0))
                 .rounded_full()
-                .border(px(if is_active { 2.0 } else { 1.0 }))
+                .border_1()
                 .whitespace_nowrap()
                 .text_size(px(13.0))
                 .line_height(px(18.0))
@@ -395,9 +399,7 @@ impl<'a> ControlBar<'a> {
                             ),
                     );
             } else {
-                button = button
-                    .active(|style| style.top(px(0.5)).opacity(0.92))
-                    .child(pill.name.clone());
+                button = button.child(pill.name.clone());
 
                 if let Some(count) = pill.count {
                     button = button.child(
@@ -416,10 +418,13 @@ impl<'a> ControlBar<'a> {
                 move |el, t| {
                     let t_clamped = t.clamp(0.0, 1.0);
                     let shadow_color = theme::lerp_hsla(soft_shadow, strong_shadow, t_clamped);
-                    el.top(px(-1.5 * t))
+                    let el = el
                         .bg(theme::lerp_hsla(base_bg, hover_bg, t_clamped))
-                        .border_color(theme::lerp_hsla(base_border, hover_border, t_clamped))
-                        .shadow(vec![
+                        .border_color(theme::lerp_hsla(base_border, hover_border, t_clamped));
+                    if is_active {
+                        el
+                    } else {
+                        el.shadow(vec![
                             BoxShadow::new(px(0.0), px(1.0 + 3.0 * t_clamped), shadow_color)
                                 .blur_radius(px(3.0 + 7.0 * t_clamped)),
                             BoxShadow::new(
@@ -429,8 +434,27 @@ impl<'a> ControlBar<'a> {
                             )
                             .blur_radius(px(6.0 * t_clamped)),
                         ])
+                    }
                 },
             );
+
+            // Use a concentric rounded_full border wrapper instead of BoxShadow spread_radius,
+            // because GPUI's spread_radius dilates bounds without increasing corner_radii.
+            let mut pill_frame = div()
+                .id(("folder-pill-frame", index))
+                .relative()
+                .flex()
+                .rounded_full()
+                .border(px(1.5))
+                .border_color(if is_active {
+                    active_ring_color
+                } else {
+                    white().opacity(0.0)
+                });
+            if !is_editing {
+                pill_frame = pill_frame.active(|style| style.top(px(0.5)).opacity(0.92));
+            }
+            let pill_frame = pill_frame.child(animated_button);
 
             let mut slot = div()
                 .id(("folder-pill-slot", index))
@@ -450,10 +474,6 @@ impl<'a> ControlBar<'a> {
             }
 
             if is_active {
-                let indicator_color = Hsla {
-                    l: (base_bg.l - if is_light_pill { 0.18 } else { 0.08 }).max(0.08),
-                    ..base_bg
-                };
                 slot = slot.child(
                     div()
                         .absolute()
@@ -462,7 +482,7 @@ impl<'a> ControlBar<'a> {
                         .right(px(17.0))
                         .h(px(2.0))
                         .rounded_t(px(2.0))
-                        .bg(indicator_color),
+                        .bg(active_ring_color),
                 );
             }
 
@@ -479,7 +499,7 @@ impl<'a> ControlBar<'a> {
                 });
             }
 
-            pills = pills.child(slot.child(animated_button));
+            pills = pills.child(slot.child(pill_frame));
         }
 
         let icon_color: Hsla = self.theme.text_primary.into();
