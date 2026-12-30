@@ -18,10 +18,10 @@ use zbus::interface;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 use super::{
-    APP_TOOLTIP, MENU_ID_HISTORY, MENU_ID_QUIT, MENU_ID_REPAIR_HOTKEY, MENU_ID_SAVE_HISTORY,
-    MENU_ID_SEPARATOR, MENU_ID_SETTINGS, MENU_ID_VERSION, MENU_LABEL_HISTORY, MENU_LABEL_QUIT,
-    MENU_LABEL_REPAIR_HOTKEY, MENU_LABEL_SAVE_HISTORY, MENU_LABEL_SETTINGS, TrayEvent,
-    VERSION_LABEL, event_for_menu_id, tray_icon_png,
+    APP_TOOLTIP, MENU_ID_HISTORY, MENU_ID_QUIT, MENU_ID_SAVE_HISTORY, MENU_ID_SEPARATOR,
+    MENU_ID_SETTINGS, MENU_ID_VERSION, MENU_LABEL_HISTORY, MENU_LABEL_QUIT,
+    MENU_LABEL_SAVE_HISTORY, MENU_LABEL_SETTINGS, TrayEvent, VERSION_LABEL, event_for_menu_id,
+    tray_icon_png,
 };
 
 const SNI_PATH: &str = "/StatusNotifierItem";
@@ -182,11 +182,6 @@ impl DBusMenu {
                 props.insert("enabled".into(), owned_bool(true));
                 props.insert("visible".into(), owned_bool(true));
             }
-            MENU_ID_REPAIR_HOTKEY => {
-                props.insert("label".into(), owned_str(MENU_LABEL_REPAIR_HOTKEY));
-                props.insert("enabled".into(), owned_bool(true));
-                props.insert("visible".into(), owned_bool(true));
-            }
             MENU_ID_SEPARATOR => {
                 props.insert("type".into(), owned_str("separator"));
                 props.insert("visible".into(), owned_bool(true));
@@ -241,7 +236,6 @@ impl DBusMenu {
                 Self::child_node(MENU_ID_HISTORY),
                 Self::child_node(MENU_ID_SAVE_HISTORY),
                 Self::child_node(MENU_ID_SETTINGS),
-                Self::child_node(MENU_ID_REPAIR_HOTKEY),
                 Self::child_node(MENU_ID_SEPARATOR),
                 Self::child_node(MENU_ID_QUIT),
             ]

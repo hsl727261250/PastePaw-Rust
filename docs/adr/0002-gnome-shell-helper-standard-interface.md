@@ -1,6 +1,6 @@
 # Standardize the GNOME Shell helper extension as the sole Linux clipboard backend
 
-On Ubuntu 26.04+ / GNOME Shell 50 (Mutter 18), `pastepaw-rust@local` evolves from a PastePaw-specific window-dock helper into a generic, single-client desktop helper exposing six D-Bus interfaces under `/org/pastepaw/ShellHelper` (`ProtocolVersion = 2`), while `pastepaw-rs` routes **all** Ubuntu clipboard reads and writes (history panel **Clip** copy/paste and `TextInput` `Ctrl+C/X/V`) exclusively through that extension with no GPUI clipboard dependency or fallback.
+On Ubuntu 26.04+ / GNOME Shell 50 (Mutter 18), `pastepaw-rust@local` evolves from a PastePaw-specific window-dock helper into a generic, single-client desktop helper exposing six D-Bus interfaces under `/org/pastepaw/ShellHelper` (`ProtocolVersion = 1` during the `0.1.0` greenfield stage with no backward-compatibility burden), while `pastepaw-rs` routes **all** Ubuntu clipboard reads and writes (history panel **Clip** copy/paste and `TextInput` `Ctrl+C/X/V`) exclusively through that extension with no GPUI clipboard dependency or fallback.
 
 ## Considered Options
 
@@ -13,7 +13,7 @@ On Ubuntu 26.04+ / GNOME Shell 50 (Mutter 18), `pastepaw-rust@local` evolves fro
 
 ## Consequences
 
-- `pastepaw-rust@local` is a **hard startup dependency** on Ubuntu 26.04+: `pastepaw-rs` verifies the service and `ProtocolVersion == 2` on launch and displays a GPUI error dialog before exiting `1` if missing or incompatible. Runtime disconnection logs errors and degrades safely without crashing or falling back to GPUI.
+- `pastepaw-rust@local` is a **hard startup dependency** on Ubuntu 26.04+: `pastepaw-rs` verifies the service and `ProtocolVersion == 1` on launch and displays a GPUI error dialog before exiting `1` if missing or incompatible. Because the project is in greenfield `0.1.0` development with no released versions, interface changes are made directly without compatibility shims. Runtime disconnection logs errors and degrades safely without crashing or falling back to GPUI.
 - Because the extension performs no hardcoded `is_self` checks, callers pass optional `client_id` / `tag` on `SetContent` and match `owner_client` / `tag` / `source_pid` on `ClipboardChanged` themselves.
 - `WindowDock` and `Hotkey` rules are held in memory across client exits (cleared on extension `disable()` or Shell restart) and re-registered by the client on startup; GNOME conflicting system shortcuts are removed only when `steal_system_binding` is explicitly `true`.
 - Live verification on Ubuntu 26.04 GNOME Shell 50 must confirm that `Meta.SelectionSourceMemory('text/plain;charset=utf-8', ...)` pastes cleanly into XWayland apps and terminals.

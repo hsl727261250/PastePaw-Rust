@@ -8,7 +8,7 @@ use gpui::{
 
 use crate::core::clipboard::{self, WriteOutcome};
 use crate::ui::history::text_input::TextInput;
-use crate::ui::hotkey;
+use crate::ui::hotkey::{self, HotkeyHandle, HotkeyStatus};
 use crate::ui::platform_info::{self, PlatformInfo};
 use crate::ui::settings::prompt_textarea::PromptTextarea;
 use crate::ui::shared::icons;
@@ -50,6 +50,27 @@ enum LanguageChoice {
     En,
 }
 
+struct TooltipLabel {
+    text: &'static str,
+    theme: ThemeTokens,
+}
+
+impl Render for TooltipLabel {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded_md()
+            .bg(self.theme.card_bg)
+            .border_1()
+            .border_color(self.theme.border)
+            .text_xs()
+            .text_color(self.theme.text_primary)
+            .shadow_sm()
+            .child(self.text)
+    }
+}
+
 impl LanguageChoice {
     const ALL: [Self; 2] = [Self::Zh, Self::En];
 
@@ -63,12 +84,12 @@ impl LanguageChoice {
     fn label(self) -> &'static str {
         match self {
             Self::Zh => "中文",
-            Self::En => "英文",
+            Self::En => "English",
         }
     }
 }
 
-/// Single-panel standalone Settings window (UI-only preview state).
+/// Single-panel standalone Settings window (UI-only preview state except hotkey status/repair).
 pub struct SettingsView {
     app_icon: Arc<Image>,
     theme: ThemeTokens,
@@ -80,7 +101,8 @@ pub struct SettingsView {
     api_key_input: Entity<TextInput>,
     model_input: Entity<TextInput>,
     prompt_input: Entity<PromptTextarea>,
-    hotkey_feedback: Option<&'static str>,
+    hotkey_handle: HotkeyHandle,
+    hotkey_status: HotkeyStatus,
     footer_feedback: Option<&'static str>,
     platform_info: &'static PlatformInfo,
     platform_copied: bool,
@@ -88,12 +110,14 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(hotkey_handle: HotkeyHandle, cx: &mut Context<Self>) -> Self {
         let app_icon = Arc::new(Image::from_bytes(
             ImageFormat::Png,
             icons::APP_ICON_PNG.to_vec(),
         ));
         let theme = ThemeTokens::default();
+        let hotkey_status = hotkey_handle.status();
+        hotkey_handle.refresh_status();
 
         let endpoint_input = cx.new(|cx| {
             let mut input = TextInput::new("https://api.openai.com/v1", theme, cx);
@@ -124,11 +148,19 @@ impl SettingsView {
             api_key_input,
             model_input,
             prompt_input,
-            hotkey_feedback: None,
+            hotkey_handle,
+            hotkey_status,
             footer_feedback: None,
             platform_info: platform_info::current(),
             platform_copied: false,
             platform_copy_generation: 0,
+        }
+    }
+
+    pub fn set_hotkey_status(&mut self, status: HotkeyStatus, cx: &mut Context<Self>) {
+        if self.hotkey_status != status {
+            self.hotkey_status = status;
+            cx.notify();
         }
     }
 
@@ -312,6 +344,8 @@ impl SettingsView {
     fn render_hotkey_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let hover_bg = self.theme.surface;
         let active_bg: Hsla = self.theme.border.into();
+        let theme = self.theme;
+        let is_busy = self.hotkey_status.is_busy();
 
         let badge = div()
             .flex()
@@ -328,63 +362,87 @@ impl SettingsView {
             .text_color(self.theme.text_primary)
             .child(hotkey::HOTKEY_LABEL);
 
-        let repair_btn = div()
+        let mut repair_btn = div()
             .id("settings-repair-hotkey-btn")
             .flex()
             .items_center()
-            .gap(px(5.0))
+            .justify_center()
+            .w(px(28.0))
             .h(px(28.0))
-            .px(px(10.0))
             .rounded_md()
             .bg(self.theme.card_bg)
             .border_1()
             .border_color(self.theme.border)
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(self.theme.text_primary)
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg))
-            .active(move |style| style.bg(active_bg))
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.hotkey_feedback = Some("已发送修复请求（仅 UI 演示）");
-                cx.notify();
-            }))
+            .tooltip(move |_, cx| {
+                cx.new(|_| TooltipLabel {
+                    text: "修复快捷键",
+                    theme,
+                })
+                .into()
+            })
             .child(
                 svg()
                     .data(icons::BUILD)
-                    .size(px(13.0))
+                    .size(px(14.0))
                     .text_color(self.theme.text_muted),
+            );
+
+        if is_busy {
+            repair_btn = repair_btn.opacity(0.5);
+        } else {
+            repair_btn = repair_btn
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .active(move |style| style.bg(active_bg))
+                .on_click(cx.listener(|view, _, _, _| {
+                    tracing::info!("repair hotkey requested from settings");
+                    view.hotkey_handle.repair();
+                }));
+        }
+
+        let (status_color, status_text) = match self.hotkey_status {
+            HotkeyStatus::Bound => (rgb(0x16a34a), "已绑定"),
+            HotkeyStatus::Checking => (self.theme.text_muted, "检测中"),
+            HotkeyStatus::Repairing => (self.theme.accent, "修复中"),
+            HotkeyStatus::Occupied => (self.theme.pinned_accent, "未绑定/被占用"),
+            HotkeyStatus::Failed => (self.theme.danger, "绑定失败"),
+        };
+
+        let status_indicator = div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .child(
+                div()
+                    .w(px(6.0))
+                    .h(px(6.0))
+                    .rounded_full()
+                    .bg(status_color),
             )
-            .child("修复快捷键");
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(status_color)
+                    .child(status_text),
+            );
+
+        let badge_with_status = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.0))
+            .child(badge)
+            .child(status_indicator);
 
         let right_controls = div()
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(8.0))
-            .child(badge)
+            .child(badge_with_status)
             .child(repair_btn)
             .into_any_element();
 
-        let mut container = div().flex().flex_col().w_full().child(
-            self.render_setting_row(
-                "全局快捷键",
-                "用于呼出或隐藏剪贴板面板（不支持修改）",
-                right_controls,
-            ),
-        );
-
-        if let Some(msg) = self.hotkey_feedback {
-            container = container.child(
-                div()
-                    .px(px(16.0))
-                    .pb(px(12.0))
-                    .text_xs()
-                    .text_color(self.theme.accent)
-                    .child(msg),
-            );
-        }
-
-        container
+        self.render_setting_row("快捷键", "快速打开剪贴历史面板", right_controls)
     }
 
     fn render_field_label(&self, label: &'static str) -> impl IntoElement {
@@ -800,7 +858,7 @@ impl Render for SettingsView {
 
         let mut ai_body = div().flex().flex_col().w_full().child(
             self.render_setting_row(
-                "AI 能力",
+                "启用",
                 "开启后可配置 OpenAI 兼容接口",
                 self.render_switch(self.ai_enabled, cx),
             ),
@@ -825,7 +883,7 @@ impl Render for SettingsView {
                     .gap(px(16.0))
                     .p(px(20.0))
                     .child(self.render_section_card("常规", general_body))
-                    .child(self.render_section_card("AI", ai_body))
+                    .child(self.render_section_card("AI能力", ai_body))
                     .child(self.render_section_card("关于", self.render_about_section(cx))),
             );
 

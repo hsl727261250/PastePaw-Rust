@@ -12,7 +12,7 @@ use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::ptr;
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -36,7 +36,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WNDCLASSW,
 };
 
-use super::{HotkeyEvent, add_disabled_hotkey_char};
+use super::{HotkeyEvent, HotkeyStatus, add_disabled_hotkey_char, emit_status};
 
 const HOTKEY_ID: i32 = 1;
 const WM_REPAIR_HOTKEY: u32 = WM_APP + 1;
@@ -54,22 +54,44 @@ const ENABLE_CLIPBOARD_HISTORY_VALUE: &str = "EnableClipboardHistory";
 thread_local! {
     static HOTKEY_TX: std::cell::RefCell<Option<Sender<HotkeyEvent>>> =
         const { std::cell::RefCell::new(None) };
+    static HOTKEY_STATUS: std::cell::RefCell<Option<Arc<Mutex<HotkeyStatus>>>> =
+        const { std::cell::RefCell::new(None) };
     static IS_REGISTERED: Cell<bool> = const { Cell::new(false) };
     static WARNING_SHOWN: Cell<bool> = const { Cell::new(false) };
 }
 
-#[derive(Clone, Default)]
+fn report_status(status: HotkeyStatus) {
+    HOTKEY_TX.with(|tx_slot| {
+        HOTKEY_STATUS.with(|status_slot| {
+            if let (Some(tx), Some(slot)) = (
+                tx_slot.borrow().as_ref(),
+                status_slot.borrow().as_ref(),
+            ) {
+                emit_status(tx, slot, status);
+            }
+        });
+    });
+}
+
+#[derive(Clone)]
 pub(super) struct Handle {
     hwnd: Arc<AtomicIsize>,
+    tx: Sender<HotkeyEvent>,
+    status: Arc<Mutex<HotkeyStatus>>,
 }
 
 impl Handle {
+    pub(super) fn refresh_status(&self) {}
+
     pub(super) fn repair(&self) {
         let raw = self.hwnd.load(Ordering::Acquire);
         if raw != 0 {
+            emit_status(&self.tx, &self.status, HotkeyStatus::Repairing);
             unsafe {
                 PostMessageW(raw as HWND, WM_REPAIR_HOTKEY, 0, 0);
             }
+        } else {
+            emit_status(&self.tx, &self.status, HotkeyStatus::Failed);
         }
     }
 
@@ -252,7 +274,7 @@ fn warn_hotkey_occupied(force: bool) {
     let title = wide_null("PastePaw");
     let text = wide_null(
         "Win+V is currently occupied by another application.\n\n\
-         Close the conflicting program and choose \"Repair Hotkey\" from the PastePaw tray menu.",
+         Close the conflicting program, then open Settings -> Hotkey and click Repair.",
     );
     unsafe {
         MessageBoxW(
@@ -320,9 +342,13 @@ fn bind_hotkey(hwnd: HWND, from_repair: bool) {
     }
 
     match try_register_hotkey(hwnd) {
-        Ok(()) => return,
+        Ok(()) => {
+            report_status(HotkeyStatus::Bound);
+            return;
+        }
         Err(err) if err != ERROR_HOTKEY_ALREADY_REGISTERED => {
             tracing::error!(error_code = err, "RegisterHotKey(Win+V) failed");
+            report_status(HotkeyStatus::Failed);
             return;
         }
         Err(_) => {}
@@ -333,18 +359,26 @@ fn bind_hotkey(hwnd: HWND, from_repair: bool) {
         if prompt_restart_explorer() {
             restart_explorer_and_wait();
             if try_register_hotkey(hwnd).is_ok() {
+                report_status(HotkeyStatus::Bound);
                 return;
             }
-            warn_hotkey_occupied(from_repair);
+            if !from_repair {
+                warn_hotkey_occupied(false);
+            }
             tracing::warn!("RegisterHotKey(Win+V) still failed after Explorer restart");
+            report_status(HotkeyStatus::Occupied);
         } else {
             tracing::warn!(
                 "Explorer restart declined; Win+V will be available after restarting Explorer or signing in again"
             );
+            report_status(HotkeyStatus::Occupied);
         }
     } else {
-        warn_hotkey_occupied(from_repair);
+        if !from_repair {
+            warn_hotkey_occupied(false);
+        }
         tracing::warn!("RegisterHotKey(Win+V) failed: already occupied");
+        report_status(HotkeyStatus::Occupied);
     }
 }
 
@@ -381,6 +415,9 @@ unsafe extern "system" fn wnd_proc(
             HOTKEY_TX.with(|slot| {
                 slot.borrow_mut().take();
             });
+            HOTKEY_STATUS.with(|slot| {
+                slot.borrow_mut().take();
+            });
             unsafe {
                 PostQuitMessage(0);
             }
@@ -390,7 +427,11 @@ unsafe extern "system" fn wnd_proc(
     }
 }
 
-fn run_hotkey(tx: Sender<HotkeyEvent>, hwnd_slot: Arc<AtomicIsize>) {
+fn run_hotkey(
+    tx: Sender<HotkeyEvent>,
+    status: Arc<Mutex<HotkeyStatus>>,
+    hwnd_slot: Arc<AtomicIsize>,
+) {
     unsafe {
         let class_name = wide_null("PastePawHotkeyWindow");
         let hinstance = GetModuleHandleW(ptr::null());
@@ -419,11 +460,15 @@ fn run_hotkey(tx: Sender<HotkeyEvent>, hwnd_slot: Arc<AtomicIsize>) {
         );
         if hwnd.is_null() {
             tracing::error!("failed to create Windows hotkey message window");
+            emit_status(&tx, &status, HotkeyStatus::Failed);
             return;
         }
 
         HOTKEY_TX.with(|slot| {
             *slot.borrow_mut() = Some(tx);
+        });
+        HOTKEY_STATUS.with(|slot| {
+            *slot.borrow_mut() = Some(status);
         });
         hwnd_slot.store(hwnd as isize, Ordering::Release);
         tracing::info!("Windows hotkey listener started");
@@ -440,11 +485,15 @@ fn run_hotkey(tx: Sender<HotkeyEvent>, hwnd_slot: Arc<AtomicIsize>) {
     }
 }
 
-pub(super) fn start(tx: Sender<HotkeyEvent>) -> Handle {
-    let handle = Handle::default();
-    let hwnd_slot = handle.hwnd.clone();
+pub(super) fn start(tx: Sender<HotkeyEvent>, status: Arc<Mutex<HotkeyStatus>>) -> Handle {
+    let hwnd_slot = Arc::new(AtomicIsize::new(0));
+    let handle = Handle {
+        hwnd: hwnd_slot.clone(),
+        tx: tx.clone(),
+        status: status.clone(),
+    };
     let _ = thread::Builder::new()
         .name("pastepaw-hotkey".into())
-        .spawn(move || run_hotkey(tx, hwnd_slot));
+        .spawn(move || run_hotkey(tx, status, hwnd_slot));
     handle
 }

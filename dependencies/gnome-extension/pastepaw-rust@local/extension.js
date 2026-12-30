@@ -6,7 +6,7 @@ import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION = 1;
 
 const DBUS_BUS_NAME = 'org.pastepaw.ShellHelper';
 const DBUS_OBJECT_PATH = '/org/pastepaw/ShellHelper';
@@ -115,8 +115,16 @@ const HOTKEY_INTERFACE_XML = `
     <method name="UnregisterHotkey">
       <arg type="s" direction="in" name="accelerator"/>
     </method>
+    <method name="GetHotkeyStatus">
+      <arg type="s" direction="in" name="accelerator"/>
+      <arg type="s" direction="out" name="status"/>
+    </method>
     <signal name="HotkeyActivated">
       <arg type="s" name="accelerator"/>
+    </signal>
+    <signal name="HotkeyStatusChanged">
+      <arg type="s" name="accelerator"/>
+      <arg type="s" name="status"/>
     </signal>
   </interface>
 </node>
@@ -582,7 +590,14 @@ class HotkeyService {
 
     UnregisterHotkey(accelerator) {
         if (typeof accelerator === 'string')
-            this._extension._unregisterHotkey(accelerator);
+            this._extension._unregisterHotkey(accelerator, true);
+    }
+
+    GetHotkeyStatus(accelerator) {
+        const trimmed = typeof accelerator === 'string' ? accelerator.trim() : '';
+        if (!trimmed)
+            return 'occupied';
+        return this._extension._getHotkeyStatus(trimmed);
     }
 }
 
@@ -746,7 +761,7 @@ export default class PastePawShellHelperExtension extends Extension {
 
     _registerHotkey(accelerator, stealSystemBinding) {
         const key = accelerator.toLowerCase();
-        this._unregisterHotkey(accelerator);
+        this._unregisterHotkey(accelerator, false);
 
         const entry = {
             key,
@@ -755,6 +770,7 @@ export default class PastePawShellHelperExtension extends Extension {
             bindingName: null,
             retryId: 0,
             stealSystemBinding,
+            status: 'checking',
         };
         this._hotkeys.set(key, entry);
 
@@ -762,26 +778,59 @@ export default class PastePawShellHelperExtension extends Extension {
             ? removeConflictingHotkeyBindings(accelerator)
             : false;
 
-        if (this._tryGrabHotkey(entry))
+        if (this._tryGrabHotkey(entry)) {
+            this._setHotkeyStatus(entry, 'bound');
             return;
+        }
 
         if (!removedBinding) {
+            this._setHotkeyStatus(entry, 'occupied');
             console.warn(`pastepaw-rust@local: failed to grab ${accelerator}`);
             return;
         }
+
+        this._setHotkeyStatus(entry, 'checking');
 
         // Mutter queues META_PREF_KEYBINDINGS reloads at G_PRIORITY_DEFAULT_IDLE + 10 (210),
         // so try first at GLib.PRIORITY_LOW (300) right after the reload idle runs.
         this._scheduleHotkeyGrabRetry(entry, 0, /* useIdle */ true);
     }
 
-    _unregisterHotkey(accelerator) {
+    _unregisterHotkey(accelerator, emitStatus = true) {
         const key = accelerator.toLowerCase();
         const entry = this._hotkeys.get(key);
         if (!entry)
             return;
         this._hotkeys.delete(key);
         this._releaseHotkeyEntry(entry);
+        if (emitStatus)
+            this._emitHotkeyStatus(entry.accelerator, 'occupied');
+    }
+
+    _getHotkeyStatus(accelerator) {
+        const entry = this._hotkeys.get(accelerator.toLowerCase());
+        if (!entry)
+            return 'occupied';
+        if (entry.actionId !== 0)
+            return 'bound';
+        if (entry.retryId !== 0)
+            return 'checking';
+        return entry.status || 'occupied';
+    }
+
+    _setHotkeyStatus(entry, status) {
+        entry.status = status;
+        this._emitHotkeyStatus(entry.accelerator, status);
+    }
+
+    _emitHotkeyStatus(accelerator, status) {
+        const hotkeyExport = this._exported?.hotkey;
+        if (!hotkeyExport)
+            return;
+        hotkeyExport.emit_signal(
+            'HotkeyStatusChanged',
+            new GLib.Variant('(ss)', [accelerator, status]),
+        );
     }
 
     _releaseAllHotkeys() {
@@ -824,9 +873,12 @@ export default class PastePawShellHelperExtension extends Extension {
             entry.retryId = 0;
             if (this._hotkeys.get(entry.key) !== entry)
                 return GLib.SOURCE_REMOVE;
-            if (this._tryGrabHotkey(entry))
+            if (this._tryGrabHotkey(entry)) {
+                this._setHotkeyStatus(entry, 'bound');
                 return GLib.SOURCE_REMOVE;
+            }
             if (attempt >= HOTKEY_GRAB_MAX_RETRIES) {
+                this._setHotkeyStatus(entry, 'occupied');
                 console.warn(`pastepaw-rust@local: failed to grab ${entry.accelerator}`);
                 return GLib.SOURCE_REMOVE;
             }

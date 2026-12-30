@@ -32,10 +32,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{
-    APP_TOOLTIP, MENU_ID_HISTORY, MENU_ID_QUIT, MENU_ID_REPAIR_HOTKEY, MENU_ID_SAVE_HISTORY,
-    MENU_ID_SEPARATOR, MENU_ID_SETTINGS, MENU_ID_VERSION, MENU_LABEL_HISTORY, MENU_LABEL_QUIT,
-    MENU_LABEL_REPAIR_HOTKEY, MENU_LABEL_SAVE_HISTORY, MENU_LABEL_SETTINGS, TrayEvent,
-    VERSION_LABEL, event_for_menu_id, tray_icon_png,
+    APP_TOOLTIP, MENU_ID_HISTORY, MENU_ID_QUIT, MENU_ID_SAVE_HISTORY, MENU_ID_SEPARATOR,
+    MENU_ID_SETTINGS, MENU_ID_VERSION, MENU_LABEL_HISTORY, MENU_LABEL_QUIT,
+    MENU_LABEL_SAVE_HISTORY, MENU_LABEL_SETTINGS, TrayEvent, VERSION_LABEL, event_for_menu_id,
+    tray_icon_png,
 };
 
 const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
@@ -202,7 +202,6 @@ unsafe fn show_context_menu(hwnd: HWND, anchor: POINT) {
     let history = wide_null(MENU_LABEL_HISTORY);
     let save_history = wide_null(MENU_LABEL_SAVE_HISTORY);
     let settings = wide_null(MENU_LABEL_SETTINGS);
-    let repair_hotkey = wide_null(MENU_LABEL_REPAIR_HOTKEY);
     let quit = wide_null(MENU_LABEL_QUIT);
 
     unsafe {
@@ -215,12 +214,6 @@ unsafe fn show_context_menu(hwnd: HWND, anchor: POINT) {
             save_history.as_ptr(),
         );
         AppendMenuW(hmenu, MF_STRING, MENU_ID_SETTINGS as usize, settings.as_ptr());
-        AppendMenuW(
-            hmenu,
-            MF_STRING,
-            MENU_ID_REPAIR_HOTKEY as usize,
-            repair_hotkey.as_ptr(),
-        );
         AppendMenuW(hmenu, MF_SEPARATOR, MENU_ID_SEPARATOR as usize, ptr::null());
         AppendMenuW(hmenu, MF_STRING, MENU_ID_QUIT as usize, quit.as_ptr());
 

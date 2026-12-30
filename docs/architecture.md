@@ -10,18 +10,19 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
 - System clipboard capture runs automatically on launch (`src/core/clipboard/{linux,windows}.rs`), ingesting images (`image/png` on Linux; registered `PNG` or `CF_DIBV5`/`CF_DIB` encoded to PNG on Windows), file URIs (`text/uri-list` / `CF_HDROP` as `file://` URIs), and plain text (verbatim non-empty, ignoring whitespace-only text, `Image > file:// URI > text` priority, fixed 20 MiB image / 2 MiB text limits, ignoring pre-existing clipboard contents on startup and skipping sensitive-hint filtering). `source_app` is captured immediately at event time, and **Self-Paste** / `TextInput` copy-cut writes are completely suppressed.
 - **Clip** editing and AI requests are deferred.
 - Clip cards support **Copy** (context menu or header copy icon, keeping the panel open with a brief checkmark indicator), **Left-Click / Enter** auto-paste (writes clipboard, closes panel, calls `window_shell::restore_focus()`, and injects `Shift+Insert` / terminal `Ctrl+Shift+V` via `src/ui/paste/`), and **Left / Right** arrow navigation with automatic horizontal scrolling. On Ubuntu 26.04+ GNOME Wayland, **all** clipboard reads and writes (including `TextInput` `Ctrl+C/X/V`) go exclusively through `org.pastepaw.ShellHelper.Clipboard` (see [ADR-0002](adr/0002-gnome-shell-helper-standard-interface.md)); Windows 11 26H2+ continues using GPUI's clipboard API with `Self-Paste` hash suppression.
-- On Ubuntu 26.04+ GNOME Wayland, the `pastepaw-rust@local` extension (`org.pastepaw.ShellHelper`, `ProtocolVersion == 2`) is a hard startup dependency: missing, disabled, or version-mismatched states display a GPUI error dialog and exit `1`. Runtime disconnects log errors and degrade safely without falling back to GPUI.
-- Global `Win+V` / `Super+V` hotkey interception is active on startup (zero extra configuration) via `src/ui/hotkey/` and can be re-run from the tray menu's **Repair Hotkey** item.
+- On Ubuntu 26.04+ GNOME Wayland, the `pastepaw-rust@local` extension (`org.pastepaw.ShellHelper`, `ProtocolVersion == 1`) is a hard startup dependency: missing, disabled, or version-mismatched states display a GPUI error dialog and exit `1`. Runtime disconnects log errors and degrade safely without falling back to GPUI.
+- Global `Win+V` / `Super+V` hotkey interception is active on startup (zero extra configuration) via `src/ui/hotkey/`, reports live binding status in the Settings window's **Hotkey** row, and can be re-run from the repair icon button there.
 - The app runs with `QuitMode::Explicit`: launching enters the system tray without opening any window, closing a window does not terminate the process, and only **Quit** in the tray menu exits.
 - Startup enforces a single running instance per user desktop session (`src/ui/single_instance/`), shared by both debug and installed release builds. Duplicate launches skip tray/hotkey startup, display a standalone GPUI notice dialog (`Super+V` / `Win+V` and tray hint), and exit `0`; lock initialization failures fail closed with a GPUI error dialog and exit `1`.
 
 ## 2. Development Principles
 
-1. **Exact target platforms only**: Support strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**. Keep code targeted to these two environments without legacy OS, X11, or fallback compatibility layers; fail compilation on unsupported targets.
-2. **Zero extra configuration**: Minimize user-facing knobs and avoid speculative policy or settings structs. Each platform uses its own fixed defaults or computed behavior directly.
-3. **UI-first, domain-partitioned layout**: Organize `src/ui/` by DDD bounded contexts (`tray/`, `hotkey/`, `settings/`, `history/`, `ai/`, `shared/`), keeping files flat inside each context rather than creating empty sublayers.
-4. **Minimal platform seams**: Keep `src/ui/{history,settings,ai,shared}/` platform-agnostic and free of `#[cfg(target_os = ...)]`. Isolate window creation and outer framing in `src/ui/window_shell/`, OS-native tray backends in `src/ui/tray/{linux,windows}.rs`, global `Win+V` / `Super+V` hotkey backends in `src/ui/hotkey/{linux,windows}.rs`, and `Shift+Insert` paste injection backends in `src/ui/paste/{linux,windows}.rs`.
-5. **Minimum complexity**: Add a seam only where Windows and Ubuntu GNOME Wayland actually diverge; prefer direct platform implementations and element composition over wrapper traits or duplicated views.
+1. **Pre-release `0.1.0` greenfield stage**: There are no released versions yet. Do not design or retain backward-compatibility layers or legacy protocol fallbacks; evolve contracts directly. Keep `Cargo.toml` at `0.1.0`, GNOME extension `metadata.json` at the minimum integer `"version": 1` with `"version-name": "0.1.0"`, and `org.pastepaw.ShellHelper.ProtocolVersion` at `1`.
+2. **Exact target platforms only**: Support strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**. Keep code targeted to these two environments without legacy OS, X11, or fallback compatibility layers; fail compilation on unsupported targets.
+3. **Zero extra configuration**: Minimize user-facing knobs and avoid speculative policy or settings structs. Each platform uses its own fixed defaults or computed behavior directly.
+4. **UI-first, domain-partitioned layout**: Organize `src/ui/` by DDD bounded contexts (`tray/`, `hotkey/`, `settings/`, `history/`, `ai/`, `shared/`), keeping files flat inside each context rather than creating empty sublayers.
+5. **Minimal platform seams**: Keep `src/ui/{history,settings,ai,shared}/` platform-agnostic and free of `#[cfg(target_os = ...)]`. Isolate window creation and outer framing in `src/ui/window_shell/`, OS-native tray backends in `src/ui/tray/{linux,windows}.rs`, global `Win+V` / `Super+V` hotkey backends in `src/ui/hotkey/{linux,windows}.rs`, and `Shift+Insert` paste injection backends in `src/ui/paste/{linux,windows}.rs`.
+6. **Minimum complexity**: Add a seam only where Windows and Ubuntu GNOME Wayland actually diverge; prefer direct platform implementations and element composition over wrapper traits or duplicated views.
 
 ## 3. Repository Layout
 
@@ -68,9 +69,9 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
         ├── tray/                    # System tray icon + context menu context
         │   ├── linux.rs             # Pure-Rust `zbus` StatusNotifierItem + DBusMenu + portal theme watch
         │   └── windows.rs           # Win32 `Shell_NotifyIconW` + popup menu + `TaskbarCreated` re-add + double-click timer
-        ├── hotkey.rs                # HotkeyEvent, HotkeyHandle (`repair`/`release`), `spawn()`
+        ├── hotkey.rs                # HotkeyEvent, HotkeyStatus, HotkeyHandle (`status`/`refresh_status`/`repair`/`release`), `spawn()`
         ├── hotkey/                  # Global `Win+V` / `Super+V` hotkey context
-        │   ├── linux.rs             # `zbus` client for `ShellHelper.Hotkey.{RegisterHotkey,HotkeyActivated}`
+        │   ├── linux.rs             # `zbus` client for `ShellHelper.Hotkey.{RegisterHotkey,GetHotkeyStatus,HotkeyActivated,HotkeyStatusChanged}`
         │   └── windows.rs           # `RegisterHotKey(MOD_WIN | MOD_NOREPEAT, 'V')` + registry/Explorer repair flow
         ├── paste.rs                 # `send_paste()`
         ├── paste/                   # `Shift+Insert` paste injection context
@@ -128,7 +129,7 @@ The project implements the **GPUI UI layer**, desktop shell interactions, and lo
 ### `src/ui/tray/`
 
 Both platforms expose the same interaction contract:
-- **Left single-click / Right single-click**: open context menu (`PastePaw v0.1.0` disabled, `History Panel` toggle, `Save History` manual JSONL flush, `Settings` open/focus singleton, `Repair Hotkey` re-runs hotkey binding, separator, `Quit`).
+- **Left single-click / Right single-click**: open context menu (`PastePaw v0.1.0` disabled, `History Panel` toggle, `Save History` manual JSONL flush, `Settings` open/focus singleton, separator, `Quit`).
 - **Left double-click**: open/focus Settings window (`TrayEvent::OpenSettings`).
 - **Tray icon appearance**: dynamically picks `tray_white.png` for dark panels/taskbars and `tray.png` for light panels/taskbars, falling back to `tray_white.png` if detection fails.
 
@@ -146,8 +147,8 @@ Both platforms start intercepting `Win+V` / `Super+V` automatically on launch an
 
 | Target | Module | Implementation |
 | --- | --- | --- |
-| Ubuntu 26.04+ GNOME Wayland | `src/ui/hotkey/linux.rs` + `pastepaw-rust@local` | The extension exposes generic `org.pastepaw.ShellHelper.Hotkey` primitives (no hardcoded `<Super>v`). On startup and tray **Repair Hotkey**, Rust calls `RegisterHotkey("<Super>v", true)` (which removes `<Super>v` from the 5 standard GNOME keybinding schemas + `custom-keybindings` and grabs it in `Shell.ActionMode.NORMAL` with `IGNORE_AUTOREPEAT`) and subscribes to `HotkeyActivated(accelerator)`. Registered hotkeys stay in memory until unregistered or the extension is disabled; `release()` is a no-op. |
-| Windows 11 26H2+ | `src/ui/hotkey/windows.rs` | Dedicated message-only window thread calling `RegisterHotKey(MOD_WIN \| MOD_NOREPEAT, 'V')`. If occupied, ensures `DisabledHotkeys` contains `V` and `EnableClipboardHistory = 0`, confirms before restarting `explorer.exe`, and warns once if another program still holds `Win+V`. Uninstaller (`pastepaw-rust.iss`) removes `V` from `DisabledHotkeys` and restores `EnableClipboardHistory = 1`. |
+| Ubuntu 26.04+ GNOME Wayland | `src/ui/hotkey/linux.rs` + `pastepaw-rust@local` | The extension exposes generic `org.pastepaw.ShellHelper.Hotkey` primitives (no hardcoded `<Super>v`). On startup and Settings **Hotkey** repair, Rust calls `RegisterHotkey("<Super>v", true)` (which removes `<Super>v` from the 5 standard GNOME keybinding schemas + `custom-keybindings` and grabs it in `Shell.ActionMode.NORMAL` with `IGNORE_AUTOREPEAT`), queries `GetHotkeyStatus("<Super>v")` when opening Settings, and subscribes to `HotkeyActivated(accelerator)` and `HotkeyStatusChanged(accelerator, status)`. Registered hotkeys stay in memory until unregistered or the extension is disabled; `release()` is a no-op. |
+| Windows 11 26H2+ | `src/ui/hotkey/windows.rs` | Dedicated message-only window thread calling `RegisterHotKey(MOD_WIN \| MOD_NOREPEAT, 'V')` and emitting live `HotkeyStatus` updates. If occupied, ensures `DisabledHotkeys` contains `V` and `EnableClipboardHistory = 0`, confirms before restarting `explorer.exe`, warns once on startup if another program still holds `Win+V` (pointing to **Settings -> Hotkey**), and reports Settings-triggered repair results inline without extra occupied popups. Uninstaller (`pastepaw-rust.iss`) removes `V` from `DisabledHotkeys` and restores `EnableClipboardHistory = 1`. |
 
 ### `src/ui/paste/`
 
@@ -162,7 +163,7 @@ Both platforms run automatically on startup, ignore pre-existing clipboard conte
 
 | Target | Module | Implementation |
 | --- | --- | --- |
-| Ubuntu 26.04+ GNOME Wayland | `src/core/clipboard/linux.rs` + `pastepaw-rust@local` | Startup verifies `ProtocolVersion == 2`. Subscribes to metadata-only `org.pastepaw.ShellHelper.Clipboard.ClipboardChanged(seq, mime_types, source_app, source_pid, owner_client, tag)` (`Meta.Selection`, `SELECTION_CLIPBOARD` only), skips signals where `owner_client == "pastepaw-rust"`, selects `image/png > text/uri-list > text/plain;charset=utf-8 > text/plain`, and pulls bytes via `Read(seq, mime)`. All writes (images, clip text, and `TextInput` `Ctrl+C/X/V`) call `SetContent(mime, data, { client_id: "pastepaw-rust" })` via `Meta.SelectionSourceMemory` with zero GPUI clipboard fallback. |
+| Ubuntu 26.04+ GNOME Wayland | `src/core/clipboard/linux.rs` + `pastepaw-rust@local` | Startup verifies `ProtocolVersion == 1`. Subscribes to metadata-only `org.pastepaw.ShellHelper.Clipboard.ClipboardChanged(seq, mime_types, source_app, source_pid, owner_client, tag)` (`Meta.Selection`, `SELECTION_CLIPBOARD` only), skips signals where `owner_client == "pastepaw-rust"`, selects `image/png > text/uri-list > text/plain;charset=utf-8 > text/plain`, and pulls bytes via `Read(seq, mime)`. All writes (images, clip text, and `TextInput` `Ctrl+C/X/V`) call `SetContent(mime, data, { client_id: "pastepaw-rust" })` via `Meta.SelectionSourceMemory` with zero GPUI clipboard fallback. |
 | Windows 11 26H2+ | `src/core/clipboard/windows.rs` | Hidden `HWND_MESSAGE` thread calling `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`). Queries `GetClipboardOwner` (fallback `GetForegroundWindow`) for `source_app` and self-PID suppression; reads registered `PNG` (fallback `CF_DIBV5`/`CF_DIB` encoded to PNG) > `CF_HDROP` (`file:///` URIs) > `CF_UNICODETEXT`. |
 
 ## 5. Deferred Core Work

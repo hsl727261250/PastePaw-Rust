@@ -2,6 +2,7 @@
 
 Target strictly **Windows 11 26H2+** and **Ubuntu 26.04 + GNOME Wayland+**; fail compilation on unsupported targets.
 
+- **Pre-release stage (`0.1.0`)**: The project is in greenfield `0.1.0` development with no released versions. Do not add backward-compatibility shims, migrations, or legacy protocol fallbacks; evolve interfaces directly and keep extension versions at the minimum (`metadata.json` `"version": 1` + `"version-name": "0.1.0"`, `ProtocolVersion = 1`).
 - **Current stage (UI only)**: Focus solely on the GPUI UI in `src/ui/` (organized by domain contexts: `tray/`, `hotkey/`, `paste/`, `settings/`, `history/`, `ai/`, `shared/`, and `window_shell/`). Core modules (`app`/`domain`/`infra`/`platform`) are intentionally removed; defer storage, clipboard capture, and AI requests until the UI is done.
 - **Zero extra configuration**: Use each platform's fixed defaults or computed behavior directly rather than user-facing knobs or speculative policy/config structs.
 - **Shared UI, minimal seam**: Keep `src/ui/{history,settings,ai,shared}/` platform-agnostic. Route platform window options and outer framing solely through `src/ui/window_shell/` (`window_options`, `settings_window_options`, `frame_panel`, `frame_settings`), keeping `linux.rs` and `windows.rs` unconditionally compiled while portable. Route OS-native tray, global hotkey, and `Shift+Insert` paste injection backends strictly through `src/ui/tray/{linux,windows}.rs`, `src/ui/hotkey/{linux,windows}.rs`, and `src/ui/paste/{linux,windows}.rs`.

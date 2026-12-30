@@ -1,7 +1,8 @@
 # PastePaw-Rust 功能测试用例
 
 > 覆盖范围：截至提交 `65824a8`（`feat(history): add pin/move menu actions, web-safe colors, and pill focus halo`）已开发的功能。  
-> 目标平台：**Windows 11 26H2+** 与 **Ubuntu 26.04 + GNOME Wayland+**（`pastepaw-rust@local` 扩展，`ProtocolVersion == 2`）。  
+> 目标平台：**Windows 11 26H2+** 与 **Ubuntu 26.04 + GNOME Wayland+**（`pastepaw-rust@local` 扩展，`ProtocolVersion == 1`，`metadata.json` 最小整数 `"version": 1` / `"version-name": "0.1.0"`）。  
+> 版本策略：当前处于 `0.1.0` 全新开发阶段，尚无已发布版本，不考虑任何向后兼容性。  
 > 数据目录：`~/.pastepaw-rust/history/`（包含 `default.jsonl`、`folders.json`、`folders/<folder_id>.jsonl`、`images/<md5>.png`）。
 
 ---
@@ -45,7 +46,7 @@
 | TC-STR-03 | 双平台 | P0 | 单实例重复启动提示 | 实例 A 已运行 | 再次启动实例 B（可混测 debug 与 release 构建） | 实例 B 不创建新托盘或热键，弹出标题为 `PastePaw`、内容为 `PastePaw is already running` 的独立提示窗（Win 提示 `Win+V`，Linux 提示 `Super+V`）；点击 `OK` 或按 `Enter` / `Esc` 关闭窗口后实例 B 以退出码 `0` 退出。 |
 | TC-STR-04 | Linux | P1 | 单实例锁初始化失败（`XDG_RUNTIME_DIR` 异常） | 无运行实例 | 以 `XDG_RUNTIME_DIR=""` 启动程序 | 弹出错误提示窗 `Unable to start PastePaw`（详情含 `XDG_RUNTIME_DIR` 错误信息），确认关闭后进程以退出码 `1` 退出，不进入托盘。 |
 | TC-STR-05 | Linux | P0 | GNOME Shell 扩展缺失/未启用 | 无运行实例，禁用 `pastepaw-rust@local` | 启动程序 | 启动失败，弹出 `GNOME Shell helper required` 错误窗并提示启用 `pastepaw-rust@local`，确认后退出码为 `1`；不回退至 GPUI 剪贴板。 |
-| TC-STR-06 | Linux | P1 | GNOME Shell 扩展协议版本不匹配 | 扩展 `ProtocolVersion != 2` 或缺少该属性 | 启动程序 | 弹出 `GNOME Shell helper required` 错误窗（提示 outdated 或 protocol mismatch），确认后退出码为 `1`。 |
+| TC-STR-06 | Linux | P1 | GNOME Shell 扩展协议版本不匹配 | 扩展 `ProtocolVersion != 1` 或缺少该属性 | 启动程序 | 弹出 `GNOME Shell helper required` 错误窗（提示 outdated 或 protocol mismatch），确认后退出码为 `1`。 |
 | TC-STR-07 | 双平台 | P1 | 历史目录打开失败 | 将 `~/.pastepaw-rust/history/default.jsonl` 替换为一个同名目录（或无读权限文件） | 启动程序 | 弹出 `Unable to load clipboard history` 错误窗并附带具体 IO 错误信息，确认关闭后以退出码 `1` 退出。 |
 | TC-STR-08 | Linux | P2 | 独立提示窗标题栏拖拽与关闭 | 触发任意启动提示窗（如 TC-STR-03） | 拖拽提示窗顶部 CSD 标题栏并点击右上角关闭按钮 | 可正常拖动；顶部显示应用图标与标题；不会被底部停靠扩展强行拉至屏幕底部；关闭后正常退出。 |
 
@@ -53,7 +54,7 @@
 
 | 用例编号 | 平台 | 优先级 | 测试场景 | 前置条件 | 操作步骤 | 预期结果 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| TC-TRY-01 | 双平台 | P0 | 单击/右键弹出托盘菜单 | 程序已运行 | 左键单击或右键单击托盘图标 | 菜单依次显示：`PastePaw v0.1.0`（禁用不可点）、`History Panel`、`Save History`、`Settings`、`Repair Hotkey`、分隔线、`Quit`。 |
+| TC-TRY-01 | 双平台 | P0 | 单击/右键弹出托盘菜单 | 程序已运行 | 左键单击或右键单击托盘图标 | 菜单依次显示：`PastePaw v0.1.0`（禁用不可点）、`History Panel`、`Save History`、`Settings`、分隔线、`Quit`（不含 `Repair Hotkey`）。 |
 | TC-TRY-02 | 双平台 | P0 | 双击托盘图标打开设置 | 程序已运行 | 左键双击托盘图标 | 打开 `PastePaw Settings` 窗口；再次双击仅聚焦已有窗口，不重复打开。 |
 | TC-TRY-03 | 双平台 | P1 | 托盘 `History Panel` 切换开关 | 程序已运行 | 点击 `History Panel` 一次，再点击一次 | 第一次在底部打开历史面板并聚焦；第二次关闭面板并尝试恢复此前窗口焦点。 |
 | TC-TRY-04 | 双平台 | P1 | 托盘图标随系统浅/深色主题切换 | 程序已运行 | 在系统设置中切换深色 ↔ 浅色主题（Win 任务栏主题 / Linux portal color-scheme） | 深色面板/任务栏显示白色爪印 `tray_white.png`；浅色面板/任务栏显示深色爪印 `tray.png`；实时刷新无需重启。 |
@@ -68,9 +69,9 @@
 | TC-HK-03 | 双平台 | P1 | 面板失焦自动关闭 | 历史面板已打开 | 点击面板外任意其他窗口 | 历史面板自动关闭，进程继续驻留托盘。 |
 | TC-HK-04 | 双平台 | P1 | 面板位置、尺寸与多屏跟随 | 双屏/多屏环境 | 将鼠标或活动窗口移至副屏，按热键打开面板 | 面板紧贴目标显示器工作区底部，高度 `282px`，全宽铺满工作区，背景不透明，顶部有 `1px` 细边框。 |
 | TC-HK-05 | Linux | P1 | 面板不污染 Dock / Overview / Alt+Tab | 历史面板已打开 | 检查 GNOME Dock、`Alt+Tab` 切换器及 Overview 活动视图 | 历史面板不出现在 Dock、Alt+Tab 列表及 Overview 缩略图中。 |
-| TC-HK-06 | Win | P1 | `Win+V` 被系统占用时自动接管流程 | 首次运行或 `EnableClipboardHistory = 1` 且 `DisabledHotkeys` 不含 `V` | 启动程序或点击托盘 **Repair Hotkey** | 注册表写入 `DisabledHotkeys += "V"` 及 `EnableClipboardHistory = 0`；弹窗询问是否重启 `explorer.exe`；选择“是”后等待重启并成功接管 `Win+V`。 |
-| TC-HK-07 | Win | P2 | `Win+V` 被第三方程序占用警告 | 另一程序占用 `Win+V` 且注册表已禁用系统 `Win+V` | 启动程序，随后点击托盘 **Repair Hotkey** | 首次弹出警告提示关闭冲突程序并使用 `Repair Hotkey`（自动期间仅提示一次）；点击 `Repair Hotkey` 时再次弹窗提示。 |
-| TC-HK-08 | Linux | P1 | `Super+V` 抢占与 `Repair Hotkey` | 某个 GNOME 系统快捷键或自定义快捷键绑定了 `<Super>v` | 启动程序或点击托盘 **Repair Hotkey** | 调用 `RegisterHotkey("<Super>v", true)` 移除 5 个标准 schema 及 `custom-keybindings` 中的 `<Super>v` 冲突并接管热键。 |
+| TC-HK-06 | Win | P1 | `Win+V` 被系统占用时自动接管流程 | 首次运行或 `EnableClipboardHistory = 1` 且 `DisabledHotkeys` 不含 `V` | 启动程序或点击 **设置 → 快捷键** 的修复图标 | 注册表写入 `DisabledHotkeys += "V"` 及 `EnableClipboardHistory = 0`；弹窗询问是否重启 `explorer.exe`；选择“是”后等待重启并成功接管 `Win+V`，设置页状态更新为 `● 已绑定`。 |
+| TC-HK-07 | Win | P2 | `Win+V` 被第三方程序占用警告 | 另一程序占用 `Win+V` 且注册表已禁用系统 `Win+V` | 启动程序，随后打开设置页点击修复图标 | 启动时弹出英文警告提示关闭冲突程序并前往 `Settings -> Hotkey` 点击修复（自动期间仅提示一次）；从设置页触发修复时不弹多余警告框，仅通过按键下方状态显示 `● 未绑定/被占用`。 |
+| TC-HK-08 | Linux | P1 | `Super+V` 抢占与设置页修复/状态检测 | 某个 GNOME 系统快捷键或自定义快捷键绑定了 `<Super>v` | 启动程序或点击 **设置 → 快捷键** 的修复图标 | 调用 `RegisterHotkey("<Super>v", true)` 移除 5 个标准 schema 及 `custom-keybindings` 中的 `<Super>v` 冲突并接管热键；打开设置页调用 `GetHotkeyStatus` 并实时监听 `HotkeyStatusChanged` 更新状态（`已绑定` / `检测中` / `修复中` / `未绑定/被占用` / `绑定失败`）。 |
 
 ### 2.4 系统剪贴板捕获与 Self-Paste 抑制
 

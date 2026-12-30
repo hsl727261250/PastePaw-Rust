@@ -14,9 +14,9 @@ On Ubuntu 26.04 + GNOME Wayland, GPUI 0.3.0's Wayland clipboard implementation c
 
 ## Solution
 
-Evolve `pastepaw-rust@local` (kept in this repository under the existing UUID, bus name `org.pastepaw.ShellHelper`, and object path `/org/pastepaw/ShellHelper` until a future repo split) into a **generic, single-client desktop helper** with `ProtocolVersion = 2` and five capability interfaces:
+Evolve `pastepaw-rust@local` (kept in this repository under the existing UUID, bus name `org.pastepaw.ShellHelper`, and object path `/org/pastepaw/ShellHelper` until a future repo split) into a **generic, single-client desktop helper** with `ProtocolVersion = 1` (greenfield `0.1.0` development stage; no released versions or backward-compatibility requirements) and five capability interfaces:
 
-- **`org.pastepaw.ShellHelper`** (root): read-only `ProtocolVersion: u` (`2`).
+- **`org.pastepaw.ShellHelper`** (root): read-only `ProtocolVersion: u` (`1`). Extension `metadata.json` follows GNOME Shell standards with minimum integer `"version": 1` and `"version-name": "0.1.0"`.
 - **`org.pastepaw.ShellHelper.Clipboard`**:
   - `GetCurrent() -> (seq: t, mime_types: as, source_app: s, source_pid: u, owner_client: s, tag: s)`
   - `Read(seq: t, mime: s) -> (data: ay)` (async `transfer_async`; returns `StaleSelection` when `seq` is no longer current, `MimeUnavailable` when `mime` is absent; no history cache and no plugin-side byte cap beyond D-Bus's 128 MiB default)
@@ -36,15 +36,17 @@ Evolve `pastepaw-rust@local` (kept in this repository under the existing UUID, b
 - **`org.pastepaw.ShellHelper.Hotkey`**:
   - `RegisterHotkey(accelerator: s, steal_system_binding: b)` (idempotent in-memory overwrite; removes conflicting GNOME shortcuts across the 5 standard schemas + `custom-keybindings` **only** when `steal_system_binding` is `true`)
   - `UnregisterHotkey(accelerator: s)`
+  - `GetHotkeyStatus(accelerator: s) -> (status: s)` (`"bound"`, `"checking"`, or `"occupied"`)
   - Signal `HotkeyActivated(accelerator: s)`
+  - Signal `HotkeyStatusChanged(accelerator: s, status: s)`
 
 ### PastePaw Integration Rules
 
 - **Ubuntu 26.04+ GNOME Wayland**:
   - Remove **all** GPUI clipboard dependency on Linux (both history panel **Clip** copy/paste and `TextInput` `Ctrl+C/X/V` route exclusively through `org.pastepaw.ShellHelper.Clipboard`).
-  - Treat `pastepaw-rust@local` (`ProtocolVersion == 2`) as a **hard startup dependency**: if absent, disabled, or version-mismatched, display a standalone GPUI error dialog and exit `1`.
+  - Treat `pastepaw-rust@local` (`ProtocolVersion == 1`) as a **hard startup dependency**: if absent, disabled, or version-mismatched, display a standalone GPUI error dialog and exit `1`.
   - If the extension disappears or errors during runtime, log the error and degrade safely to a no-op without crashing or falling back to GPUI.
-  - Register `WindowDock.RegisterWindow("pastepaw-rust", 282, "bottom")` and `Hotkey.RegisterHotkey("<Super>v", true)` on startup (and re-register on tray **Repair Hotkey**).
+  - Register `WindowDock.RegisterWindow("pastepaw-rust", 282, "bottom")` and `Hotkey.RegisterHotkey("<Super>v", true)` on startup (and re-register from the **Settings → Hotkey** repair icon button, querying `GetHotkeyStatus` when opening Settings and tracking `HotkeyStatusChanged`).
   - Use short-timeout (`250ms`) blocking `zbus` calls for `TextInput` `Ctrl+C/X/V` to preserve keystroke ordering; use `client_id = "pastepaw-rust"` on every `SetContent` call and ignore `ClipboardChanged` signals with `owner_client == "pastepaw-rust"`.
   - Keep PastePaw's own fixed capture limits (`20 MiB` image / `2 MiB` text) and `Image > file:// URI > text` priority strictly inside `src/core/clipboard/`.
 - **Windows 11 26H2+**: unchanged (GPUI clipboard writer/reader with `Self-Paste` hash queue, Win32 `AddClipboardFormatListener`, `RegisterHotKey`, and `SendInput`).

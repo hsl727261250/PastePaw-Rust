@@ -17,13 +17,15 @@ On Wayland, GNOME Shell discovers newly added or updated extensions after loggin
 gnome-extensions enable pastepaw-rust@local
 ```
 
-## D-Bus Interfaces (`ProtocolVersion = 2`)
+## D-Bus Interfaces (`ProtocolVersion = 1`)
 
 Bus name: `org.pastepaw.ShellHelper`  
 Object path: `/org/pastepaw/ShellHelper`
 
+> Greenfield `0.1.0` development stage: no released versions exist, and backward compatibility is intentionally not maintained. `metadata.json` follows GNOME Shell standards with minimum integer `"version": 1` and `"version-name": "0.1.0"`.
+
 ### `org.pastepaw.ShellHelper`
-- Property `ProtocolVersion: u` (read-only) — currently `2`.
+- Property `ProtocolVersion: u` (read-only) — currently `1`.
 
 ### `org.pastepaw.ShellHelper.Clipboard`
 - `GetCurrent() -> (seq: t, mime_types: as, source_app: s, source_pid: u, owner_client: s, tag: s)` — returns current `SELECTION_CLIPBOARD` metadata without transferring bytes (`seq = 0` when empty).
@@ -48,7 +50,9 @@ Object path: `/org/pastepaw/ShellHelper`
 ### `org.pastepaw.ShellHelper.Hotkey`
 - `RegisterHotkey(accelerator: s, steal_system_binding: b)` — idempotent in-memory grab in `Shell.ActionMode.NORMAL` with `IGNORE_AUTOREPEAT`. Removes conflicting bindings from the 5 standard GNOME keybinding schemas and `custom-keybindings` **only** when `steal_system_binding` is `true`.
 - `UnregisterHotkey(accelerator: s)` — ungrabs and deletes the registered hotkey.
+- `GetHotkeyStatus(accelerator: s) -> (status: s)` — returns `"bound"`, `"checking"`, or `"occupied"`.
 - Signal `HotkeyActivated(accelerator: s)` — emitted when a registered accelerator fires.
+- Signal `HotkeyStatusChanged(accelerator: s, status: s)` — emitted when a registered accelerator's grab state changes.
 
 ## Notes
 

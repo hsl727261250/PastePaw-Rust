@@ -2,7 +2,7 @@
 //!
 //! Zero extra configuration and no `gpui` dependency:
 //! - Ubuntu 26.04+ GNOME Wayland (`linux.rs`): talks exclusively to
-//!   `org.pastepaw.ShellHelper.Clipboard` (`ProtocolVersion == 2`, `Meta.Selection`,
+//!   `org.pastepaw.ShellHelper.Clipboard` (`ProtocolVersion == 1`, `Meta.Selection`,
 //!   `SELECTION_CLIPBOARD` only). Missing or incompatible extension fails startup explicitly;
 //!   runtime disconnects log errors without falling back to GPUI.
 //! - Windows 11 26H2+ (`windows.rs`): listens for `WM_CLIPBOARDUPDATE` on a hidden message-only

@@ -1,7 +1,7 @@
 //! Ubuntu 26.04+ GNOME Wayland clipboard client and listener.
 //!
 //! Routes all clipboard reads, writes, and change monitoring through
-//! `org.pastepaw.ShellHelper.Clipboard` (`ProtocolVersion == 2`).
+//! `org.pastepaw.ShellHelper.Clipboard` (`ProtocolVersion == 1`).
 //! Never falls back to GPUI's Wayland clipboard.
 
 use std::collections::HashMap;
@@ -30,7 +30,7 @@ const CLIPBOARD_INTERFACE: &str = "org.pastepaw.ShellHelper.Clipboard";
 const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
 const SIGNAL_CLIPBOARD_CHANGED: &str = "ClipboardChanged";
 const CLIENT_ID: &str = "pastepaw-rust";
-const EXPECTED_PROTOCOL_VERSION: u32 = 2;
+const EXPECTED_PROTOCOL_VERSION: u32 = 1;
 
 const TEXT_MIME_UTF8: &str = "text/plain;charset=utf-8";
 const IMAGE_MIME_PNG: &str = "image/png";
@@ -78,7 +78,7 @@ fn is_stale_or_missing_mime(err: &zbus::Error) -> bool {
     msg.contains("StaleSelection") || msg.contains("MimeUnavailable")
 }
 
-/// Verify that `org.pastepaw.ShellHelper` is running and speaks `ProtocolVersion == 2`.
+/// Verify that `org.pastepaw.ShellHelper` is running and speaks `ProtocolVersion == 1`.
 pub(super) fn check_protocol_version() -> Result<(), String> {
     let conn = ConnectionBuilder::session()
         .and_then(|builder| builder.method_timeout(Duration::from_secs(2)).build())

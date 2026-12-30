@@ -224,19 +224,19 @@ mod tests {
             arch: "x86_64",
             desktop: Some("GNOME Shell 50.1".into()),
             session_type: Some("Wayland".into()),
-            shell_helper_version: Some(2),
+            shell_helper_version: Some(1),
             build: None,
         };
         assert_eq!(
             info.summary_lines(),
             (
                 "Ubuntu 26.04.1 LTS (x86_64)".into(),
-                Some("GNOME Shell 50.1 · Wayland · ShellHelper v2".into()),
+                Some("GNOME Shell 50.1 · Wayland · ShellHelper v1".into()),
             )
         );
         assert_eq!(
             info.diagnostics_text("0.1.0"),
-            "PastePaw: v0.1.0\nOS: Ubuntu 26.04.1 LTS\nDesktop: GNOME Shell 50.1 (Wayland)\nArch: x86_64\nShellHelper: v2"
+            "PastePaw: v0.1.0\nOS: Ubuntu 26.04.1 LTS\nDesktop: GNOME Shell 50.1 (Wayland)\nArch: x86_64\nShellHelper: v1"
         );
     }
 

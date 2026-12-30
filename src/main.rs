@@ -13,7 +13,7 @@ use tracing_subscriber::EnvFilter;
 use pastepaw_rust::core::clipboard::{self, ClipboardEvent, ClipboardPayload};
 use pastepaw_rust::core::HistoryStore;
 use pastepaw_rust::ui::history::MainView;
-use pastepaw_rust::ui::hotkey::{self, HotkeyEvent};
+use pastepaw_rust::ui::hotkey::{self, HotkeyEvent, HotkeyStatus};
 use pastepaw_rust::ui::settings::SettingsView;
 use pastepaw_rust::ui::single_instance::{self, AcquireResult};
 use pastepaw_rust::ui::tray::{self, TrayEvent};
@@ -23,7 +23,7 @@ enum ShellEvent {
     ToggleHistory,
     SaveHistory,
     OpenSettings,
-    RepairHotkey,
+    HotkeyStatusChanged(HotkeyStatus),
     ClipboardCaptured(ClipboardEvent),
     Quit,
 }
@@ -123,7 +123,6 @@ fn main() -> ExitCode {
                         TrayEvent::ToggleHistory => ShellEvent::ToggleHistory,
                         TrayEvent::SaveHistory => ShellEvent::SaveHistory,
                         TrayEvent::OpenSettings => ShellEvent::OpenSettings,
-                        TrayEvent::RepairHotkey => ShellEvent::RepairHotkey,
                         TrayEvent::Quit => ShellEvent::Quit,
                     };
                     if tray_tx.send(shell_event).await.is_err() {
@@ -135,12 +134,14 @@ fn main() -> ExitCode {
 
             cx.spawn(async move |_| {
                 while let Ok(event) = hotkey_events.recv().await {
-                    match event {
-                        HotkeyEvent::ToggleHistory => {
-                            if tx.send(ShellEvent::ToggleHistory).await.is_err() {
-                                break;
-                            }
+                    let shell_event = match event {
+                        HotkeyEvent::ToggleHistory => ShellEvent::ToggleHistory,
+                        HotkeyEvent::StatusChanged(status) => {
+                            ShellEvent::HotkeyStatusChanged(status)
                         }
+                    };
+                    if tx.send(shell_event).await.is_err() {
+                        break;
                     }
                 }
             })
@@ -217,9 +218,12 @@ fn main() -> ExitCode {
                             });
 
                             if !focused_existing {
+                                let handle_for_view = hotkey_handle.clone();
                                 let task = cx.update(|cx| {
                                     let options = window_shell::settings_window_options(cx);
-                                    cx.open_window(options, |_, cx| cx.new(SettingsView::new))
+                                    cx.open_window(options, |_, cx| {
+                                        cx.new(|cx| SettingsView::new(handle_for_view, cx))
+                                    })
                                 });
                                 match task.await {
                                     Ok(handle) => {
@@ -232,12 +236,16 @@ fn main() -> ExitCode {
                                     }
                                 }
                             } else {
+                                hotkey_handle.refresh_status();
                                 tracing::info!("settings window focused");
                             }
                         }
-                        ShellEvent::RepairHotkey => {
-                            tracing::info!("repair hotkey requested");
-                            hotkey_handle.repair();
+                        ShellEvent::HotkeyStatusChanged(status) => {
+                            if let Some(handle) = settings_window.as_ref() {
+                                let _ = handle.update(cx, |view, _, cx| {
+                                    view.set_hotkey_status(status, cx);
+                                });
+                            }
                         }
                         ShellEvent::ClipboardCaptured(event) => {
                             history_store.update(cx, |store, cx| match event.payload {
