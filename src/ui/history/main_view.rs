@@ -194,21 +194,65 @@ impl MainView {
         let search_focus_handle = search_input.read(cx).focus_handle(cx);
         let _search_focus_subscription =
             cx.on_focus(&search_focus_handle, window, |this, window, cx| {
+                // GPUI 0.3.0 runs focus listeners during `DrawPhase::Focus`, where `cx.notify()`
+                // records `dirty_views` without setting `dirty = true` or scheduling a frame.
+                // Defer state updates until after the draw phase completes so the UI repaints.
                 if this.search_mode == SearchMode::Confirmed {
-                    this.discard_group_input(window, cx);
-                    this.search_mode = SearchMode::Editing;
-                    cx.notify();
+                    let weak_view = cx.weak_entity();
+                    window.defer(cx, move |window, cx| {
+                        let _ = weak_view.update(cx, |this, cx| {
+                            if this.search_mode == SearchMode::Confirmed
+                                && this
+                                    .search_input
+                                    .read(cx)
+                                    .focus_handle(cx)
+                                    .is_focused(window)
+                            {
+                                this.discard_group_input(window, cx);
+                                this.search_mode = SearchMode::Editing;
+                                cx.notify();
+                            }
+                        });
+                    });
                 }
             });
         let _search_blur_subscription =
             cx.on_blur(&search_focus_handle, window, |this, window, cx| {
-                this.abandon_search_if_editing(false, window, cx);
+                if this.search_mode == SearchMode::Editing {
+                    let weak_view = cx.weak_entity();
+                    window.defer(cx, move |window, cx| {
+                        let _ = weak_view.update(cx, |this, cx| {
+                            if !this
+                                .search_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .is_focused(window)
+                            {
+                                this.abandon_search_if_editing(false, window, cx);
+                            }
+                        });
+                    });
+                }
             });
 
         let group_focus_handle = group_input.read(cx).focus_handle(cx);
         let _group_blur_subscription =
             cx.on_blur(&group_focus_handle, window, |this, window, cx| {
-                this.discard_group_input(window, cx);
+                if this.group_input_mode.is_some() {
+                    let weak_view = cx.weak_entity();
+                    window.defer(cx, move |window, cx| {
+                        let _ = weak_view.update(cx, |this, cx| {
+                            if !this
+                                .group_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .is_focused(window)
+                            {
+                                this.discard_group_input(window, cx);
+                            }
+                        });
+                    });
+                }
             });
 
         let store_subscription = cx.observe(&store, |this, _, cx| {
